@@ -112,7 +112,7 @@ public class UIWorldPreview extends UIElement
 
         boolean first = true;
 
-        for (UIIcon icon : this.iconSettings.keySet())
+        for (UIIcon icon : this.icons.getChildren(UIIcon.class))
         {
             if (!icon.isEnabled() || icon.tooltip == null)
             {
@@ -392,7 +392,7 @@ public class UIWorldPreview extends UIElement
         this.iconsPosition = position;
         this.iconsSize = iconSize;
 
-        for (UIIcon icon : this.iconSettings.keySet())
+        for (UIIcon icon : this.icons.getChildren(UIIcon.class))
         {
             icon.w(iconSize).h(iconSize);
         }
@@ -450,7 +450,20 @@ public class UIWorldPreview extends UIElement
             this.iconsVisible = this.area.isInside(context.mouseX, context.mouseY);
         }
 
-        this.iconsVisible &= this.icons.getChildren().stream().anyMatch(element -> element.isVisible());
+        boolean anyIconVisible = false;
+        java.util.List<mchorse.bbs_mod.ui.framework.elements.IUIElement> iconChildren = this.icons.getChildren();
+
+        for (int i = 0, size = iconChildren.size(); i < size; i++)
+        {
+            if (iconChildren.get(i).isVisible())
+            {
+                anyIconVisible = true;
+
+                break;
+            }
+        }
+
+        this.iconsVisible &= anyIconVisible;
         this.iconsVisible &= this.canShowIcons();
         boolean wasVisible = this.icons.isVisible();
 
@@ -463,10 +476,9 @@ public class UIWorldPreview extends UIElement
 
         if (position == 1 || position == 2)
         {
-            this.applyIconsAnchor(position);
-
             if (this.icons.isVisible() && (!wasVisible || Math.abs(this.icons.area.my() - this.area.my()) > 2))
             {
+                this.applyIconsAnchor(position);
                 this.icons.resize();
                 this.icons.resize();
             }
@@ -506,9 +518,9 @@ public class UIWorldPreview extends UIElement
     /** The world's render, into the viewport. */
     protected void renderFrame(UIContext context, Area area)
     {
-        Texture texture = BBSRendering.getTexture();
+        Texture texture = BBSRendering.getPreviewTexture();
 
-        context.batcher.flush();
+        context.batcher.flushBatch();
 
         if (texture != null)
         {

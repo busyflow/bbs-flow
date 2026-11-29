@@ -5,7 +5,9 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 
 /**
  * Soft-linked bridge between BBS Flow and the standalone Realistic Biomes 1.3 Fabric mod.
@@ -16,12 +18,12 @@ public final class RealisticBiomesBridge
     private static boolean initialized;
     private static boolean available;
 
-    private static Method isEnabledMethod;
-    private static Method toggleEnabledMethod;
-    private static Method openSettingsMethod;
-    private static Method setClipGroundFogOpacityMethod;
-    private static Method beginReplayLightsMethod;
-    private static Method reportReplayHeldLightMethod;
+    private static MethodHandle isEnabledHandle;
+    private static MethodHandle toggleEnabledHandle;
+    private static MethodHandle openSettingsHandle;
+    private static MethodHandle setClipGroundFogOpacityHandle;
+    private static MethodHandle beginReplayLightsHandle;
+    private static MethodHandle reportReplayHeldLightHandle;
 
     private RealisticBiomesBridge()
     {}
@@ -42,22 +44,45 @@ public final class RealisticBiomesBridge
 
         try
         {
+            MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             Class<?> clientCls = Class.forName("com.busyflow.rb.RealisticBiomesClient");
-            isEnabledMethod = clientCls.getMethod("isEnabled");
-            toggleEnabledMethod = clientCls.getMethod("toggleEnabled");
-            openSettingsMethod = clientCls.getMethod("openSettingsScreen");
+            isEnabledHandle = lookup.findStatic(clientCls, "isEnabled", MethodType.methodType(boolean.class));
             try
             {
-                setClipGroundFogOpacityMethod = clientCls.getMethod("setClipGroundFogOpacity", float.class);
+                toggleEnabledHandle = lookup.findStatic(clientCls, "toggleEnabled", MethodType.methodType(boolean.class))
+                    .asType(MethodType.methodType(void.class));
             }
-            catch (NoSuchMethodException ignored)
+            catch (NoSuchMethodException e)
+            {
+                toggleEnabledHandle = lookup.findStatic(clientCls, "toggleEnabled", MethodType.methodType(void.class));
+            }
+
+            try
+            {
+                openSettingsHandle = lookup.findStatic(clientCls, "openSettingsScreen", MethodType.methodType(void.class));
+            }
+            catch (NoSuchMethodException | IllegalAccessException ignored)
             {}
 
-            Class<?> lightCls = Class.forName("com.busyflow.rb.light.DynamicLightManager");
-            beginReplayLightsMethod = lightCls.getMethod("beginReplayLights");
-            reportReplayHeldLightMethod = lightCls.getMethod(
-                "reportReplayHeldLight", double.class, double.class, double.class, ItemStack.class, ItemStack.class
-            );
+            try
+            {
+                setClipGroundFogOpacityHandle = lookup.findStatic(clientCls, "setClipGroundFogOpacity", MethodType.methodType(void.class, float.class));
+            }
+            catch (NoSuchMethodException | IllegalAccessException ignored)
+            {}
+
+            try
+            {
+                Class<?> lightCls = Class.forName("com.busyflow.rb.light.DynamicLightManager");
+                beginReplayLightsHandle = lookup.findStatic(lightCls, "beginReplayLights", MethodType.methodType(void.class));
+                reportReplayHeldLightHandle = lookup.findStatic(
+                    lightCls,
+                    "reportReplayHeldLight",
+                    MethodType.methodType(void.class, double.class, double.class, double.class, ItemStack.class, ItemStack.class)
+                );
+            }
+            catch (Throwable ignored)
+            {}
 
             available = true;
         }
@@ -76,14 +101,14 @@ public final class RealisticBiomesBridge
     public static boolean isEnabled()
     {
         init();
-        if (!available || isEnabledMethod == null)
+        if (!available || isEnabledHandle == null)
         {
             return false;
         }
 
         try
         {
-            return Boolean.TRUE.equals(isEnabledMethod.invoke(null));
+            return (boolean) isEnabledHandle.invokeExact();
         }
         catch (Throwable ignored)
         {
@@ -94,14 +119,14 @@ public final class RealisticBiomesBridge
     public static void toggleEnabled()
     {
         init();
-        if (!available || toggleEnabledMethod == null)
+        if (!available || toggleEnabledHandle == null)
         {
             return;
         }
 
         try
         {
-            toggleEnabledMethod.invoke(null);
+            toggleEnabledHandle.invokeExact();
         }
         catch (Throwable ignored)
         {}
@@ -110,14 +135,14 @@ public final class RealisticBiomesBridge
     public static void openSettings()
     {
         init();
-        if (!available || openSettingsMethod == null)
+        if (!available || openSettingsHandle == null)
         {
             return;
         }
 
         try
         {
-            openSettingsMethod.invoke(null);
+            openSettingsHandle.invokeExact();
         }
         catch (Throwable ignored)
         {}
@@ -126,14 +151,14 @@ public final class RealisticBiomesBridge
     public static void setClipGroundFogOpacity(float opacity)
     {
         init();
-        if (!available || setClipGroundFogOpacityMethod == null)
+        if (!available || setClipGroundFogOpacityHandle == null)
         {
             return;
         }
 
         try
         {
-            setClipGroundFogOpacityMethod.invoke(null, opacity);
+            setClipGroundFogOpacityHandle.invokeExact(opacity);
         }
         catch (Throwable ignored)
         {}
@@ -142,14 +167,14 @@ public final class RealisticBiomesBridge
     public static void beginReplayLights()
     {
         init();
-        if (!available || beginReplayLightsMethod == null)
+        if (!available || beginReplayLightsHandle == null)
         {
             return;
         }
 
         try
         {
-            beginReplayLightsMethod.invoke(null);
+            beginReplayLightsHandle.invokeExact();
         }
         catch (Throwable ignored)
         {}
@@ -157,7 +182,7 @@ public final class RealisticBiomesBridge
 
     public static void reportReplayHeldLight(IEntity entity)
     {
-        if (!available || reportReplayHeldLightMethod == null || entity == null)
+        if (!available || reportReplayHeldLightHandle == null || entity == null)
         {
             return;
         }
@@ -172,7 +197,7 @@ public final class RealisticBiomesBridge
 
         try
         {
-            reportReplayHeldLightMethod.invoke(null, entity.getX(), entity.getY() + 1.4D, entity.getZ(), main, off);
+            reportReplayHeldLightHandle.invokeExact(entity.getX(), entity.getY() + 1.4D, entity.getZ(), main, off);
         }
         catch (Throwable ignored)
         {}
