@@ -122,6 +122,7 @@ public class UIFormUndoHandler
 
         try
         {
+            this.onUndosApplied(applied);
             FilmEditEvents.notifyChanges(applied, redo ? FilmEditEvents.Cause.REDO : FilmEditEvents.Cause.UNDO);
 
             IUndo<ValueGroup> anotherUndo = undo;
@@ -143,6 +144,9 @@ public class UIFormUndoHandler
             this.lastAppliedValues = null;
         }
     }
+
+    protected void onUndosApplied(List<BaseValue> applied)
+    {}
 
     private static void collectAppliedValues(IUndo<ValueGroup> undo, List<BaseValue> values)
     {
@@ -174,7 +178,7 @@ public class UIFormUndoHandler
             this.uiData = this.uiElement.getRoot().collectAllUndoData();
         }
 
-        if (!this.cachedValues.containsKey(baseValue))
+        if (!this.cachedValues.containsKey(baseValue) && !this.hasCachedAncestor(baseValue))
         {
             this.cachedValues.put(baseValue, baseValue.toData());
         }
@@ -183,6 +187,24 @@ public class UIFormUndoHandler
         {
             this.cacheMarkLastUndoNoMerging = true;
         }
+    }
+
+    private boolean hasCachedAncestor(BaseValue value)
+    {
+        if (this.cachedValues.isEmpty())
+        {
+            return false;
+        }
+
+        for (BaseValue parent = value.getParent(); parent != null; parent = parent.getParent())
+        {
+            if (this.cachedValues.containsKey(parent))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -254,6 +276,7 @@ public class UIFormUndoHandler
 
         List<ValueChangeUndo> changeUndos = new ArrayList<>();
         List<BaseValue> changedValues = new ArrayList<>();
+        MapType afterUiData = null;
 
         for (Map.Entry<BaseValue, BaseType> entry : this.cachedValues.entrySet())
         {
@@ -268,9 +291,14 @@ public class UIFormUndoHandler
                 continue;
             }
 
+            if (afterUiData == null)
+            {
+                afterUiData = this.uiElement.getRoot() == null ? new MapType() : this.uiElement.getRoot().collectAllUndoData();
+            }
+
             ValueChangeUndo undo = new ValueChangeUndo(value.getPath(), entry.getValue(), after);
 
-            undo.cacheAfter(this.uiElement);
+            undo.cacheAfter(afterUiData);
             undo.cacheBefore(this.uiData);
             changeUndos.add(undo);
 

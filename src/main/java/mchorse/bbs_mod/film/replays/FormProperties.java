@@ -60,9 +60,13 @@ public class FormProperties extends ValueGroup
 
     private int tracksVersion;
     private int compiledVersion = -1;
-    private List<Map.Entry<TrackId, KeyframeChannel>> compiledNonBone = java.util.Collections.emptyList();
-    private List<Map.Entry<TrackId, KeyframeChannel>> compiledBone = java.util.Collections.emptyList();
+    private List<CompiledTrack> compiledNonBone = java.util.Collections.emptyList();
+    private List<CompiledTrack> compiledBone = java.util.Collections.emptyList();
     private List<String> compiledBoneResetPaths = java.util.Collections.emptyList();
+    private boolean compiledHasLegacySplines;
+
+    private record CompiledTrack(TrackId id, KeyframeChannel channel, TrackBehaviour behaviour)
+    {}
 
     /**
      * Tracks that were read but could not be understood — an unknown kind, or a channel whose
@@ -244,12 +248,14 @@ public class FormProperties extends ValueGroup
             this.compiledNonBone = java.util.Collections.emptyList();
             this.compiledBone = java.util.Collections.emptyList();
             this.compiledBoneResetPaths = java.util.Collections.emptyList();
+            this.compiledHasLegacySplines = false;
             return;
         }
 
-        List<Map.Entry<TrackId, KeyframeChannel>> nonBone = new ArrayList<>();
-        List<Map.Entry<TrackId, KeyframeChannel>> bone = new ArrayList<>();
+        List<CompiledTrack> nonBone = new ArrayList<>();
+        List<CompiledTrack> bone = new ArrayList<>();
         Set<String> boneFormPaths = new java.util.LinkedHashSet<>();
+        boolean hasLegacySplines = false;
 
         List<Map.Entry<TrackId, KeyframeChannel>> ordered = new ArrayList<>(this.tracks.entrySet());
         ordered.sort(java.util.Comparator.comparingInt(entry ->
@@ -257,10 +263,25 @@ public class FormProperties extends ValueGroup
 
         for (Map.Entry<TrackId, KeyframeChannel> entry : ordered)
         {
-            if (entry.getKey().is(TrackKind.BONE))
+            TrackId id = entry.getKey();
+            TrackBehaviour behaviour = TrackBehaviours.of(id);
+
+            if (id.is(TrackKind.PROPERTY) && (id.subject().startsWith("splines/") || id.subject().equals("spline_ik")))
             {
-                bone.add(entry);
-                String formPath = entry.getKey().formPath();
+                hasLegacySplines = true;
+            }
+
+            if (behaviour == null)
+            {
+                continue;
+            }
+
+            CompiledTrack compiled = new CompiledTrack(id, entry.getValue(), behaviour);
+
+            if (id.is(TrackKind.BONE))
+            {
+                bone.add(compiled);
+                String formPath = id.formPath();
 
                 if (!this.has(TrackId.property(formPath, POSE_PROPERTY)))
                 {
@@ -269,13 +290,14 @@ public class FormProperties extends ValueGroup
             }
             else
             {
-                nonBone.add(entry);
+                nonBone.add(compiled);
             }
         }
 
         this.compiledNonBone = nonBone;
         this.compiledBone = bone;
         this.compiledBoneResetPaths = boneFormPaths.isEmpty() ? java.util.Collections.emptyList() : new ArrayList<>(boneFormPaths);
+        this.compiledHasLegacySplines = hasLegacySplines;
     }
 
     public void apply(TrackContext context, float tick, float blend)
@@ -301,11 +323,14 @@ public class FormProperties extends ValueGroup
         this.ensureCompiled();
 
         float clampedBlend = MathUtils.clamp(blend, 0F, 1F);
-        Set<TrackId> affected;
+        Set<TrackId> affected = null;
 
         if (tracksUnchanged)
         {
-            affected = this.tracks.keySet();
+            if (this.compiledHasLegacySplines)
+            {
+                affected = this.tracks.keySet();
+            }
         }
         else
         {
@@ -317,7 +342,7 @@ public class FormProperties extends ValueGroup
                 affected = new HashSet<>(this.tracks.keySet());
                 affected.addAll(previous);
             }
-            else
+            else if (this.compiledHasLegacySplines)
             {
                 affected = this.tracks.keySet();
             }
@@ -334,12 +359,12 @@ public class FormProperties extends ValueGroup
             }
         }
 
-        var legacySplines = LegacySplineValues.begin(root, affected);
+        Set<mchorse.bbs_mod.forms.forms.ModelForm> legacySplines = affected != null ? LegacySplineValues.begin(root, affected) : null;
 
         for (int i = 0, size = this.compiledNonBone.size(); i < size; i++)
         {
-            Map.Entry<TrackId, KeyframeChannel> entry = this.compiledNonBone.get(i);
-            apply(context, entry.getKey(), entry.getValue(), tick, clampedBlend);
+            CompiledTrack entry = this.compiledNonBone.get(i);
+            entry.behaviour.apply(context, entry.id, entry.channel, tick, clampedBlend);
         }
 
         for (int i = 0, size = this.compiledBoneResetPaths.size(); i < size; i++)
@@ -352,11 +377,15 @@ public class FormProperties extends ValueGroup
 
         for (int i = 0, size = this.compiledBone.size(); i < size; i++)
         {
-            Map.Entry<TrackId, KeyframeChannel> entry = this.compiledBone.get(i);
-            apply(context, entry.getKey(), entry.getValue(), tick, clampedBlend);
+            CompiledTrack entry = this.compiledBone.get(i);
+            entry.behaviour.apply(context, entry.id, entry.channel, tick, clampedBlend);
         }
 
-        LegacySplineValues.finish(legacySplines);
+        if (legacySplines != null && !legacySplines.isEmpty())
+        {
+            LegacySplineValues.finish(legacySplines);
+        }
+
         SolverBindings.apply(context);
         bumpPoseVersionTree(root);
     }

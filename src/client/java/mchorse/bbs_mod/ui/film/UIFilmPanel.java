@@ -2419,6 +2419,12 @@ public class UIFilmPanel extends UIDataDashboardPanel<Film> implements IFlightSu
     @Override
     public boolean needsBackground()
     {
+        return false;
+    }
+
+    @Override
+    public boolean isOpaquePanel()
+    {
         return true;
     }
 
@@ -2708,7 +2714,7 @@ public class UIFilmPanel extends UIDataDashboardPanel<Film> implements IFlightSu
     {
         super.renderPanelBackground(context);
 
-        Texture texture = BBSRendering.getTexture();
+        Texture texture = BBSRendering.getPreviewTexture();
 
         if (texture != null)
         {
@@ -3354,6 +3360,28 @@ public class UIFilmPanel extends UIDataDashboardPanel<Film> implements IFlightSu
                     break;
                 }
 
+                if (cursor.getParent() instanceof Replay owner
+                    && (cursor == owner.anchor
+                        || cursor == owner.label
+                        || cursor == owner.category
+                        || cursor == owner.nameTag
+                        || cursor == owner.nameTagHeight
+                        || cursor == owner.shadow
+                        || cursor == owner.shadowSize
+                        || cursor == owner.shadowFollow
+                        || cursor == owner.shadowOffset
+                        || cursor == owner.looping
+                        || cursor == owner.relative
+                        || cursor == owner.relativeOffset
+                        || cursor == owner.axesPreview
+                        || cursor == owner.axesPreviewBone
+                        || cursor == owner.motionPaths))
+                {
+                    handled = true;
+
+                    break;
+                }
+
                 if (cursor instanceof mchorse.bbs_mod.forms.forms.Form && cursor.getParent() instanceof Replay owner)
                 {
                     if (formsToRefresh == null)
@@ -3397,6 +3425,11 @@ public class UIFilmPanel extends UIDataDashboardPanel<Film> implements IFlightSu
             {
                 this.controller.refreshReplayForm(replay);
             }
+        }
+
+        if (this.data != null)
+        {
+            this.data.bumpChangeVersion();
         }
 
         this.controller.refreshEntitiesAfterUndo();

@@ -43,19 +43,20 @@ public final class FormThumbnailCache
     private static final int MIN_LOGICAL_SIZE = 8;
     private static final int MAX_LOGICAL_SIZE = 256;
     private static final int MAX_TEXTURE_SIZE = 256;
+    private static final int MAX_REBAKES_PER_FRAME = 4;
 
     /** True while baking a thumbnail into our offscreen FBO so models use the fixed 3/4 view angle. */
     public static boolean capturingThumbnail;
 
-    private static final Map<Integer, Entry> CACHE = new LinkedHashMap<>(256, 0.75F, true);
+    private static final Map<Long, Entry> CACHE = new LinkedHashMap<>(256, 0.75F, true);
+    private static final Map<Integer, Renderbuffer> DEPTH_BUFFERS = new LinkedHashMap<>(8);
     private static final int[] VIEWPORT_SAVE = new int[4];
     private static final int[] SCISSOR_SAVE = new int[4];
     private static final float[] CLEAR_COLOR_SAVE = new float[4];
 
     private static int fboId = -1;
-    private static Renderbuffer depthBuffer;
-    private static int depthW;
-    private static int depthH;
+    private static long lastBakeFrame = Long.MIN_VALUE;
+    private static int bakesThisFrame;
 
     private FormThumbnailCache()
     {}
@@ -102,9 +103,8 @@ public final class FormThumbnailCache
         int texW = Math.max(16, Math.min(MAX_TEXTURE_SIZE, Math.round(w * scale)));
         int texH = Math.max(16, Math.min(MAX_TEXTURE_SIZE, Math.round(h * scale)));
 
-        int key = System.identityHashCode(form);
+        long key = (((long) System.identityHashCode(form)) << 32) | (((long) (texW & 0xFFFF)) << 16) | (texH & 0xFFFFL);
         long signature = computeSignature(form, texW, texH);
-        boolean ready = isAssetsReady(form);
 
         Entry entry = CACHE.get(key);
 
@@ -116,24 +116,54 @@ public final class FormThumbnailCache
             entry = null;
         }
 
-        boolean needsBake = entry == null
-            || entry.signature != signature
-            || entry.texW != texW
-            || entry.texH != texH
-            || (!entry.ready && ready);
+        boolean needsBake;
+        boolean ready;
+
+        if (entry != null && entry.ready && entry.signature == signature && entry.texW == texW && entry.texH == texH)
+        {
+            /* Fast hit path: skip recursive isAssetsReady() walk completely. */
+            needsBake = false;
+            ready = true;
+        }
+        else
+        {
+            ready = isAssetsReady(form);
+            needsBake = entry == null
+                || entry.signature != signature
+                || entry.texW != texW
+                || entry.texH != texH
+                || (!entry.ready && ready);
+        }
 
         if (needsBake)
         {
-            if (entry == null)
+            long frame = mchorse.bbs_mod.forms.renderers.utils.RenderFrame.getFrame();
+
+            if (frame != lastBakeFrame)
             {
-                entry = new Entry(form);
-                CACHE.put(key, entry);
-                evictOldest();
+                lastBakeFrame = frame;
+                bakesThisFrame = 0;
             }
 
-            if (!bake(entry, renderer, context, w, h, texW, texH, signature, ready))
+            /* If a valid (slightly stale) thumbnail already exists and we've hit the per-frame
+             * rebake budget, draw the cached texture for one frame instead of stalling. */
+            boolean hasExisting = entry != null && entry.texture != null && entry.texture.isValid() && entry.texW == texW && entry.texH == texH;
+
+            if (!hasExisting || bakesThisFrame < MAX_REBAKES_PER_FRAME)
             {
-                return false;
+                if (entry == null)
+                {
+                    entry = new Entry(form);
+                    CACHE.put(key, entry);
+                    evictOldest();
+                }
+
+                bakesThisFrame++;
+
+                if (!bake(entry, renderer, context, w, h, texW, texH, signature, ready))
+                {
+                    return false;
+                }
             }
         }
 
@@ -170,13 +200,12 @@ public final class FormThumbnailCache
 
         CACHE.clear();
 
-        if (depthBuffer != null)
+        for (Renderbuffer rb : DEPTH_BUFFERS.values())
         {
-            depthBuffer.delete();
-            depthBuffer = null;
-            depthW = 0;
-            depthH = 0;
+            rb.delete();
         }
+
+        DEPTH_BUFFERS.clear();
 
         if (fboId > 0)
         {
@@ -189,14 +218,14 @@ public final class FormThumbnailCache
     {
         while (CACHE.size() > MAX_ENTRIES)
         {
-            Iterator<Map.Entry<Integer, Entry>> it = CACHE.entrySet().iterator();
+            Iterator<Map.Entry<Long, Entry>> it = CACHE.entrySet().iterator();
 
             if (!it.hasNext())
             {
                 break;
             }
 
-            Map.Entry<Integer, Entry> oldest = it.next();
+            Map.Entry<Long, Entry> oldest = it.next();
             oldest.getValue().delete();
             it.remove();
         }
@@ -206,9 +235,12 @@ public final class FormThumbnailCache
     {
         context.batcher.flush();
 
+        boolean newlyCreated = false;
+
         if (fboId <= 0)
         {
             fboId = GL30.glGenFramebuffers();
+            newlyCreated = true;
         }
 
         if (entry.texture == null || !entry.texture.isValid() || entry.texW != texW || entry.texH != texH)
@@ -228,19 +260,19 @@ public final class FormThumbnailCache
             entry.texture = tex;
             entry.texW = texW;
             entry.texH = texH;
+            newlyCreated = true;
         }
 
-        if (depthBuffer == null || depthW != texW || depthH != texH)
-        {
-            if (depthBuffer == null)
-            {
-                depthBuffer = new Renderbuffer();
-            }
+        int depthKey = (texW << 16) | (texH & 0xFFFF);
+        Renderbuffer depthBuffer = DEPTH_BUFFERS.get(depthKey);
 
+        if (depthBuffer == null)
+        {
+            depthBuffer = new Renderbuffer();
             depthBuffer.resize(texW, texH);
             depthBuffer.unbind();
-            depthW = texW;
-            depthH = texH;
+            DEPTH_BUFFERS.put(depthKey, depthBuffer);
+            newlyCreated = true;
         }
 
         int prevDrawFbo = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -270,7 +302,7 @@ public final class FormThumbnailCache
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, entry.texture.id, 0);
         GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, depthBuffer.target, GL30.GL_RENDERBUFFER, depthBuffer.id);
 
-        boolean complete = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
+        boolean complete = !newlyCreated || GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
 
         if (!complete)
         {

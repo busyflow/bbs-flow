@@ -58,7 +58,7 @@ public class DataStorageUtils
 
         try
         {
-            ByteArrayOutputStream stream = new ByteArrayOutputStream();
+            ByteArrayOutputStream stream = new ByteArrayOutputStream(4096);
 
             DataStorage.writeToStream(stream, type);
 
@@ -97,7 +97,7 @@ public class DataStorageUtils
     {
         try
         {
-            ByteArrayOutputStream stream = new ByteArrayOutputStream();
+            ByteArrayOutputStream stream = new ByteArrayOutputStream(4096);
 
             DataStorage.writeToStream(stream, type);
 

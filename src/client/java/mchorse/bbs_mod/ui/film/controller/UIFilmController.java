@@ -1343,8 +1343,11 @@ public class UIFilmController extends UIElement implements GizmoViewport
             this.editorController.render(context);
         }
 
-        /* The world as drawn so far (blocks and actors), for the markup's lines to hide behind */
-        SceneDepth.capture();
+        /* The world as drawn so far (blocks and actors), for the markup's lines and selection outline to hide behind */
+        if (!mchorse.bbs_mod.client.BBSRendering.isIrisShadowPass() && this.needsSceneDepth())
+        {
+            SceneDepth.capture();
+        }
 
         this.renderOrbitCenterMarker(context);
 
@@ -1352,6 +1355,42 @@ public class UIFilmController extends UIElement implements GizmoViewport
 
         RenderSystem.disableDepthTest();
         for (var tool : this.addonTools) tool.renderTool(context);
+    }
+
+    /** Whether any UI overlay will actually read {@link SceneDepth} this frame. */
+    private boolean needsSceneDepth()
+    {
+        if (this.editorController != null && this.getPovMode() != CAMERA_MODE_CAMERA
+            && BBSSettings.recordingCameraPreview.get() && BBSSettings.recordingOverlays.get())
+        {
+            return true;
+        }
+
+        if (this.getMotionPath().enabled.get() && !this.isRecording() && this.panel.getData() != null)
+        {
+            Replay replay = this.getReplay();
+
+            if (replay != null && !replay.relative.get() && !replay.motionPaths.getAllTyped().isEmpty())
+            {
+                return true;
+            }
+        }
+
+        if (BBSSettings.editorSelectionOutline.get() && UIBaseMenu.renderAxes
+            && mchorse.bbs_mod.ui.utils.OutlineMask.isAvailable()
+            && !this.panel.isFlying() && this.getControlled() == null
+            && this.getPovMode() != CAMERA_MODE_FIRST_PERSON
+            && this.getReplay() != null && this.getCurrentEntity() != null)
+        {
+            Pair<String, TransformSpace> bone = this.getBone();
+
+            if (bone != null && bone.a != null && !bone.a.isEmpty())
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void renderOrbitCenterMarker(WorldRenderContext context)
@@ -1496,7 +1535,7 @@ public class UIFilmController extends UIElement implements GizmoViewport
     {
         UIElement root = this.panel.getRoot();
 
-        return root != null && !root.getChildren(UIFormPalette.class).isEmpty();
+        return root != null && root.hasFormPalette();
     }
 
     /**

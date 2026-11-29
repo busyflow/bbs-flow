@@ -20,6 +20,8 @@ import mchorse.bbs_mod.utils.pose.Transform;
  */
 public class BoneTrack implements TrackBehaviour
 {
+    private static final PoseTransform IDENTITY = new PoseTransform();
+
     @Override
     public IKeyframeFactory factory(TrackId track)
     {
@@ -49,7 +51,7 @@ public class BoneTrack implements TrackBehaviour
 
         PoseTransform transform = posedForm.getPose().get().getOrCreate(track.subject());
 
-        transform.add((Transform) TrackBlend.value(channel, new PoseTransform(), segment, blend));
+        transform.add((Transform) TrackBlend.value(channel, IDENTITY, segment, blend));
     }
 
     /*

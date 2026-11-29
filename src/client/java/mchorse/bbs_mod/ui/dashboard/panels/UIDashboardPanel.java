@@ -57,6 +57,12 @@ public class UIDashboardPanel extends UIElement
         return true;
     }
 
+    /** Whether this panel paints an opaque surface over its whole area, making dashboard backdrop/vignettes invisible. */
+    public boolean isOpaquePanel()
+    {
+        return false;
+    }
+
     public boolean canToggleVisibility()
     {
         return true;

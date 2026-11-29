@@ -283,12 +283,9 @@ public class UIReplaysEditorUtils
             return null;
         }
 
-        /* Called every frame: re-reading under an open edit would pull the field back to the stored
-         * key, e.g. a color picker would lose its hue on grays and its saturation to 8-bit rounding. */
-        if (!editor.editor.isUserEditing())
-        {
-            editor.editor.update();
-        }
+        /* Called every frame: only re-read when dirty or following auto-keyframe on a new tick,
+         * avoiding per-frame Pose deep copies and bone list rebuilds while idle. */
+        editor.editor.ensureUpdated();
 
         if (editor.editor instanceof SplineKeyframeEditor spline)
         {
@@ -792,23 +789,98 @@ public class UIReplaysEditorUtils
         if (!cursor && !sheet.selection.hasAny()) return sampler;
 
         List<Transform> targets = new ArrayList<>();
-        KeyframeChannel draft = new KeyframeChannel(sheet.id, sheet.channel.getFactory());
-        draft.fromData(sheet.channel.toData());
-        UIKeyframeSheet draftSheet = new UIKeyframeSheet(sheet.id, sheet.title, sheet.color, draft, sheet.property, sheet.isBoneTrack);
-        draftSheet.seed = sheet.seed;
-        draftSheet.selection.addAll(sheet.selection.getIndices());
-        /* The Bones tab edits the key within the cursor's tick, which may sit off the grid. */
-        List<Keyframe> keys = cursor ? List.of(bones != null ? BoneTracksValue.keyToEdit(draftSheet, editor.view.getTick())
-                : draftSheet.ensureKeyframe(editor.view.getTick()))
-            : new ArrayList<>(draftSheet.selection.getSelected());
+        List<Keyframe> draftKeys;
 
-        for (Keyframe key : keys)
+        if (!sheet.channel.isEmpty() && (!cursor || bones == null))
         {
-            Transform target = bones != null ? (Transform) key.getValue() : editor.editor.getGizmoTransform(key.getValue());
-            if (target != null) targets.add(target);
+            /* Fast O(1) probe path: reuse untouched keyframes by reference and clone ONLY the
+             * 1-few probed keyframe(s), avoiding full-channel toData()/fromData() serialization
+             * of hundreds of pose keyframes on every gizmo press. */
+            draftKeys = new ArrayList<>(sheet.channel.getKeyframes());
+            List<Keyframe> keys;
+
+            if (!cursor)
+            {
+                keys = new ArrayList<>();
+                for (int idx : sheet.selection.getIndices())
+                {
+                    if (idx >= 0 && idx < draftKeys.size())
+                    {
+                        Keyframe src = draftKeys.get(idx);
+                        Keyframe clone = new Keyframe(src.getId(), src.getFactory(), src.getTick(), src.getFactory().copy(src.getValue()));
+                        clone.copyOverExtra(src);
+                        clone.setParent(sheet.channel);
+                        draftKeys.set(idx, clone);
+                        keys.add(clone);
+                    }
+                }
+            }
+            else
+            {
+                float sourceTick = sheet.channel.getSourceTick(editor.view.getTick());
+                Keyframe found = null;
+                int insertAt = draftKeys.size();
+
+                for (int i = 0, c = draftKeys.size(); i < c; i++)
+                {
+                    float kt = draftKeys.get(i).getTick();
+
+                    if (kt == sourceTick)
+                    {
+                        Keyframe src = draftKeys.get(i);
+                        found = new Keyframe(src.getId(), src.getFactory(), src.getTick(), src.getFactory().copy(src.getValue()));
+                        found.copyOverExtra(src);
+                        found.setParent(sheet.channel);
+                        draftKeys.set(i, found);
+                        break;
+                    }
+                    else if (kt > sourceTick)
+                    {
+                        insertAt = i;
+                        break;
+                    }
+                }
+
+                if (found == null)
+                {
+                    Object val = sheet.channel.interpolate(sourceTick);
+                    found = new Keyframe("", sheet.channel.getFactory(), sourceTick, sheet.channel.getFactory().copy(val));
+                    found.setParent(sheet.channel);
+                    draftKeys.add(insertAt, found);
+                }
+
+                keys = List.of(found);
+            }
+
+            for (Keyframe key : keys)
+            {
+                Transform target = bones != null ? (Transform) key.getValue() : editor.editor.getGizmoTransform(key.getValue());
+                if (target != null) targets.add(target);
+            }
+        }
+        else
+        {
+            KeyframeChannel draft = new KeyframeChannel(sheet.id, sheet.channel.getFactory());
+            draft.fromData(sheet.channel.toData());
+            UIKeyframeSheet draftSheet = new UIKeyframeSheet(sheet.id, sheet.title, sheet.color, draft, sheet.property, sheet.isBoneTrack);
+            draftSheet.seed = sheet.seed;
+            draftSheet.selection.addAll(sheet.selection.getIndices());
+            /* The Bones tab edits the key within the cursor's tick, which may sit off the grid. */
+            List<Keyframe> keys = cursor ? List.of(bones != null ? BoneTracksValue.keyToEdit(draftSheet, editor.view.getTick())
+                    : draftSheet.ensureKeyframe(editor.view.getTick()))
+                : new ArrayList<>(draftSheet.selection.getSelected());
+
+            for (Keyframe key : keys)
+            {
+                Transform target = bones != null ? (Transform) key.getValue() : editor.editor.getGizmoTransform(key.getValue());
+                if (target != null) targets.add(target);
+            }
+
+            draftKeys = new ArrayList<>(draft.getKeyframes());
         }
 
         UIKeyframeSheet probed = sheet;
+        final List<Keyframe> finalDraftKeys = draftKeys;
 
         /* The probe installs only its private channel copy, then restores the original
          * key objects and selection. It never notifies history or leaves a new key behind. */
@@ -818,7 +890,7 @@ public class UIReplaysEditorUtils
             try
             {
                 probed.channel.getAllTyped().clear();
-                probed.channel.getAllTyped().addAll(draft.getKeyframes());
+                probed.channel.getAllTyped().addAll(finalDraftKeys);
                 return sampler.get();
             }
             finally

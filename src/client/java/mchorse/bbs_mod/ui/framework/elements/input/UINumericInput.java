@@ -83,6 +83,9 @@ public abstract class UINumericInput <T extends UINumericInput<T>> extends UIBas
     /** When the current gesture began, so a click can be told from a drag. */
     protected long dragTime;
 
+    private boolean textInitialized;
+    private boolean lastFormattedAlt;
+
     static
     {
         FORMAT = new DecimalFormat("#.###");
@@ -321,7 +324,16 @@ public abstract class UINumericInput <T extends UINumericInput<T>> extends UIBas
      */
     public void setValue(double value)
     {
-        this.setValueInternal(value);
+        double normalized = this.normalize(value);
+
+        if (this.textInitialized && !this.textbox.isFocused()
+            && Double.doubleToLongBits(normalized) == Double.doubleToLongBits(this.value)
+            && Window.isAltPressed() == this.lastFormattedAlt)
+        {
+            return;
+        }
+
+        this.value = normalized;
 
         if (!this.textbox.isFocused())
         {
@@ -424,6 +436,7 @@ public abstract class UINumericInput <T extends UINumericInput<T>> extends UIBas
         super.unfocus(context);
 
         this.textbox.setFocused(false);
+        this.textInitialized = false;
 
         /* Reset the value in case it's out of range */
         if (this.delayedInput)
@@ -466,7 +479,12 @@ public abstract class UINumericInput <T extends UINumericInput<T>> extends UIBas
 
     protected void updateTextField()
     {
-        if (Window.isAltPressed())
+        boolean alt = Window.isAltPressed();
+
+        this.textInitialized = true;
+        this.lastFormattedAlt = alt;
+
+        if (alt)
         {
             this.textbox.setText(this.integer ? String.valueOf((int) this.value) : String.valueOf(this.value));
         }

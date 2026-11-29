@@ -465,16 +465,71 @@ public class ScreenOverlay
         }
     }
 
+    private ShaderProgram cachedOccludedProgram;
+    private GlUniform uDepthParams;
+    private GlUniform uDepthViewport;
+    private GlUniform uOverlayFrame;
+    private GlUniform uLayerOffset;
+
     private void draw(UIContext context, List<Handle> drawn)
     {
         float px = 1F / BBSModClient.getGUIScale();
         float scale = BBSSettings.markupHandleSize.get();
         float opacity = BBSSettings.markupOpacity.get();
 
-        context.batcher.flush();
+        /* Compute tight screen bounds of all submitted lines/marks/handles clamped to the viewport
+         * so AntialiasedLayer only clears, resolves, and composites the pixels actually covered. */
+        float minX = Float.POSITIVE_INFINITY;
+        float minY = Float.POSITIVE_INFINITY;
+        float maxX = Float.NEGATIVE_INFINITY;
+        float maxY = Float.NEGATIVE_INFINITY;
 
-        /* The layer's buffer is the viewport, so it clips; without it the batcher does */
-        boolean layer = AntialiasedLayer.beginUI(this.viewport.x, this.viewport.y, this.viewport.w, this.viewport.h);
+        for (int i = 0, n = this.lines.size(); i < n; i++)
+        {
+            Line line = this.lines.get(i);
+            if (line.x1 < minX) minX = line.x1;
+            if (line.x1 > maxX) maxX = line.x1;
+            if (line.x2 < minX) minX = line.x2;
+            if (line.x2 > maxX) maxX = line.x2;
+            if (line.y1 < minY) minY = line.y1;
+            if (line.y1 > maxY) maxY = line.y1;
+            if (line.y2 < minY) minY = line.y2;
+            if (line.y2 > maxY) maxY = line.y2;
+        }
+
+        for (int i = 0, n = this.marks.size(); i < n; i++)
+        {
+            Mark mark = this.marks.get(i);
+            if (mark.x < minX) minX = mark.x;
+            if (mark.x > maxX) maxX = mark.x;
+            if (mark.y < minY) minY = mark.y;
+            if (mark.y > maxY) maxY = mark.y;
+        }
+
+        for (int i = 0, n = drawn.size(); i < n; i++)
+        {
+            Handle h = drawn.get(i);
+            if (h.x < minX) minX = h.x;
+            if (h.x > maxX) maxX = h.x;
+            if (h.y < minY) minY = h.y;
+            if (h.y > maxY) maxY = h.y;
+        }
+
+        float pad = Math.max(12F, (GOAL * scale + GROW) * 0.5F + 8F * px);
+        float bx0 = Math.max(this.viewport.x, minX - pad);
+        float by0 = Math.max(this.viewport.y, minY - pad);
+        float bx1 = Math.min(this.viewport.ex(), maxX + pad);
+        float by1 = Math.min(this.viewport.ey(), maxY + pad);
+
+        if (bx1 <= bx0 || by1 <= by0)
+        {
+            return;
+        }
+
+        context.batcher.flushBatch();
+
+        /* The layer's buffer is the tight sub-rectangle inside the viewport, so it clips; without it the batcher does */
+        boolean layer = AntialiasedLayer.beginUI(bx0, by0, bx1 - bx0, by1 - by0);
 
         if (!layer)
         {
@@ -593,12 +648,21 @@ public class ScreenOverlay
         float guiScale = (float) mc.getWindow().getScaleFactor();
         float[] depthViewport = SceneDepth.getViewport();
 
-        setUniform(program, "DepthParams", SceneDepth.getA(), SceneDepth.getB());
-        setUniform(program, "DepthViewport", depthViewport[0], depthViewport[1], depthViewport[2], depthViewport[3]);
-        setUniform(program, "OverlayFrame",
+        if (this.cachedOccludedProgram != program)
+        {
+            this.cachedOccludedProgram = program;
+            this.uDepthParams = program.getUniform("DepthParams");
+            this.uDepthViewport = program.getUniform("DepthViewport");
+            this.uOverlayFrame = program.getUniform("OverlayFrame");
+            this.uLayerOffset = program.getUniform("LayerOffset");
+        }
+
+        if (this.uDepthParams != null) this.uDepthParams.set(SceneDepth.getA(), SceneDepth.getB());
+        if (this.uDepthViewport != null) this.uDepthViewport.set(depthViewport[0], depthViewport[1], depthViewport[2], depthViewport[3]);
+        if (this.uOverlayFrame != null) this.uOverlayFrame.set(
             this.viewport.x * guiScale, mc.getWindow().getFramebufferHeight() - this.viewport.ey() * guiScale,
             this.viewport.w * guiScale, this.viewport.h * guiScale);
-        setUniform(program, "LayerOffset", AntialiasedLayer.getOffsetX(), AntialiasedLayer.getOffsetY());
+        if (this.uLayerOffset != null) this.uLayerOffset.set(AntialiasedLayer.getOffsetX(), AntialiasedLayer.getOffsetY());
 
         RenderSystem.enableBlend();
         RenderSystem.disableCull();

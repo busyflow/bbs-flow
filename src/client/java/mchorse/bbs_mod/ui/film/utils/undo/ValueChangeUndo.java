@@ -47,6 +47,11 @@ public class ValueChangeUndo extends FilmEditorUndo
         this.uiAfter = editor.getRoot() == null ? new MapType() : editor.getRoot().collectAllUndoData();
     }
 
+    public void cacheAfter(MapType uiData)
+    {
+        this.uiAfter = uiData == null ? new MapType() : uiData;
+    }
+
     public DataPath getName()
     {
         return this.name;

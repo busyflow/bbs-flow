@@ -2,6 +2,7 @@ package mchorse.bbs_mod.cubic.render.vao;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import mchorse.bbs_mod.client.BBSRendering;
+import mchorse.bbs_mod.forms.FormTranslucentQueue;
 import net.minecraft.client.gl.GlUniform;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.util.math.MatrixStack;
@@ -24,15 +25,14 @@ public class ModelVAORenderer
     private static ShaderProgram passShader;
     private static GlUniform passNormalUniform;
     private static boolean passShaderBound;
-    private static int passSavedVAO;
-    private static int passSavedEBO;
+    private static boolean passHasShaders;
     private static int worldBatchDepth;
-    private static int worldSavedVAO;
-    private static int worldSavedEBO;
     private static ShaderProgram worldBoundShader;
     private static boolean internalProgramChange;
     private static int passTex0 = -1;
     private static int passTex1 = -1;
+    private static int glTex0 = -1;
+    private static int glTex1 = -1;
 
     /**
      * Called from GlStateManagerMixin whenever any code switches GL shader programs.
@@ -41,10 +41,18 @@ public class ModelVAORenderer
      */
     public static void onProgramChange(int program)
     {
-        if (!internalProgramChange && worldBoundShader != null)
+        if (!internalProgramChange)
         {
-            worldBoundShader = null;
-            passShaderBound = false;
+            if (worldBoundShader != null)
+            {
+                worldBoundShader = null;
+                passShaderBound = false;
+            }
+
+            glTex0 = -1;
+            glTex1 = -1;
+            ModelVAO.resetAttribCache();
+            FormTranslucentQueue.invalidatePassMode();
         }
     }
 
@@ -68,18 +76,28 @@ public class ModelVAORenderer
         }
     }
 
+    public static boolean isWorldBatchActive()
+    {
+        return worldBatchDepth > 0;
+    }
+
+    public static boolean isPassShadersEnabled()
+    {
+        return passShader != null ? passHasShaders : BBSRendering.isIrisShadersEnabled();
+    }
+
     /**
-     * Bracket a batch of model draws (such as a film's world actor loop) so GL_VERTEX_ARRAY_BINDING
-     * and GL_ELEMENT_ARRAY_BUFFER_BINDING are queried and restored once instead of per actor,
-     * and consecutive VAO actors sharing BBSShaders.getModel() keep the shader program bound.
+     * Bracket a batch of model draws (such as a film's world actor loop) so consecutive
+     * VAO actors sharing BBSShaders.getModel() keep the shader program bound and VAO state
+     * is reset once at the end without per-actor GL queries.
      */
     public static void beginWorldBatch()
     {
         if (worldBatchDepth == 0)
         {
-            worldSavedVAO = GL30.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-            worldSavedEBO = GL30.glGetInteger(GL30.GL_ELEMENT_ARRAY_BUFFER_BINDING);
             worldBoundShader = null;
+            glTex0 = -1;
+            glTex1 = -1;
         }
 
         worldBatchDepth += 1;
@@ -97,8 +115,8 @@ public class ModelVAORenderer
         if (worldBatchDepth == 0)
         {
             unbindWorldShader();
-            GL30.glBindVertexArray(worldSavedVAO);
-            GL30.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, worldSavedEBO);
+            ModelVAO.resetAttribCache();
+            GL30.glBindVertexArray(0);
             net.minecraft.client.render.BufferRenderer.resetCurrentVertexBuffer();
         }
     }
@@ -140,14 +158,13 @@ public class ModelVAORenderer
         passShader = shader;
         passNormalUniform = getNormalUniform(shader);
         passShaderBound = false;
-        if (worldBatchDepth == 0)
-        {
-            passSavedVAO = GL30.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-            passSavedEBO = GL30.glGetInteger(GL30.GL_ELEMENT_ARRAY_BUFFER_BINDING);
-        }
+        passHasShaders = BBSRendering.isIrisShadersEnabled();
+        ModelVAO.resetAttribCache();
         passTex0 = RenderSystem.getShaderTexture(0);
         passTex1 = RenderSystem.getShaderTexture(1);
         int tex2 = RenderSystem.getShaderTexture(2);
+        glTex0 = -1;
+        glTex1 = -1;
 
         long frame = mchorse.bbs_mod.forms.renderers.utils.RenderFrame.getFrame();
         boolean unlimited = mchorse.bbs_mod.BBSSettings.unlimitedReplayRenderDistance.get();
@@ -156,7 +173,7 @@ public class ModelVAORenderer
         Matrix4f proj = RenderSystem.getProjectionMatrix();
         Matrix3f viewRot = RenderSystem.getInverseViewRotationMatrix();
 
-        boolean reuseGlobals = !BBSRendering.isIrisShadersEnabled()
+        boolean reuseGlobals = !passHasShaders
             && shader == lastGlobalShader
             && frame == lastGlobalFrame
             && unlimited == lastGlobalUnlimited
@@ -181,6 +198,8 @@ public class ModelVAORenderer
             RenderSystem.bindTexture(passTex1);
             RenderSystem.activeTexture(GL13.GL_TEXTURE0);
             RenderSystem.bindTexture(passTex0);
+            glTex0 = passTex0;
+            glTex1 = passTex1;
         }
         else if (reuseGlobals)
         {
@@ -208,9 +227,11 @@ public class ModelVAORenderer
             return;
         }
 
+        FormTranslucentQueue.resetPassModeIfNeeded(passShader);
+
         if (passShaderBound)
         {
-            if (worldBatchDepth > 0 && !BBSRendering.isIrisShadersEnabled())
+            if (worldBatchDepth > 0 && !passHasShaders)
             {
                 worldBoundShader = passShader;
             }
@@ -231,10 +252,12 @@ public class ModelVAORenderer
             passShaderBound = false;
         }
 
+        ModelVAO.resetAttribCache();
+
         if (worldBatchDepth == 0)
         {
-            GL30.glBindVertexArray(passSavedVAO);
-            GL30.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, passSavedEBO);
+            GL30.glBindVertexArray(0);
+            net.minecraft.client.render.BufferRenderer.resetCurrentVertexBuffer();
         }
         else
         {
@@ -284,7 +307,7 @@ public class ModelVAORenderer
             int tex0 = RenderSystem.getShaderTexture(0);
             int tex1 = RenderSystem.getShaderTexture(1);
 
-            if (!BBSRendering.isIrisShadersEnabled())
+            if (!passHasShaders)
             {
                 if (!passShaderBound)
                 {
@@ -304,28 +327,37 @@ public class ModelVAORenderer
                         internalProgramChange = false;
                     }
 
+                    glTex0 = tex0;
+                    glTex1 = tex1;
                     passShaderBound = true;
                 }
                 else
                 {
-                    if (tex0 != passTex0)
+                    if (tex1 != passTex1 || tex1 != glTex1)
                     {
-                        passTex0 = tex0;
-                        shader.addSampler("Sampler0", tex0);
+                        if (tex1 != passTex1)
+                        {
+                            passTex1 = tex1;
+                            shader.addSampler("Sampler1", tex1);
+                        }
+
+                        glTex1 = tex1;
+                        RenderSystem.activeTexture(GL13.GL_TEXTURE1);
+                        RenderSystem.bindTexture(tex1);
+                        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
                     }
 
-                    if (tex1 != passTex1)
+                    if (tex0 != passTex0 || tex0 != glTex0)
                     {
-                        passTex1 = tex1;
-                        shader.addSampler("Sampler1", tex1);
-                    }
+                        if (tex0 != passTex0)
+                        {
+                            passTex0 = tex0;
+                            shader.addSampler("Sampler0", tex0);
+                        }
 
-                    /* Always ensure GL_TEXTURE0/1 match the shader's samplers in case
-                     * external rendering bound a white/other texture directly via GL. */
-                    RenderSystem.activeTexture(GL13.GL_TEXTURE1);
-                    RenderSystem.bindTexture(tex1);
-                    RenderSystem.activeTexture(GL13.GL_TEXTURE0);
-                    RenderSystem.bindTexture(tex0);
+                        glTex0 = tex0;
+                        RenderSystem.bindTexture(tex0);
+                    }
 
                     uploadPerDrawUniforms(shader, modelView, normalMat);
                 }

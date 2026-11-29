@@ -37,12 +37,22 @@ public class StencilFormFramebuffer
     /** Reused readback buffer for the tolerance region pick (grows as needed). */
     private ByteBuffer pickBuffer;
 
-    /** Async PBO readback for freshly-rendered stencil passes (avoids synchronous glReadPixels stalls). */
-    private int asyncPbo = -1;
-    private int asyncPboCapacity;
-    private boolean asyncPending;
-    private int asyncX0, asyncY0, asyncW, asyncH;
-    private int asyncX, asyncY, asyncRadius, asyncHandleMax;
+    /** 3-slot PBO ring with fence syncs so hover readbacks never block the CPU on in-flight GPU work. */
+    private static final int PBO_RING_SIZE = 3;
+    private final int[] pboIds = new int[PBO_RING_SIZE];
+    private final int[] pboCaps = new int[PBO_RING_SIZE];
+    private final long[] pboFences = new long[PBO_RING_SIZE];
+    private final boolean[] pboPending = new boolean[PBO_RING_SIZE];
+    private final int[] pboX0 = new int[PBO_RING_SIZE];
+    private final int[] pboY0 = new int[PBO_RING_SIZE];
+    private final int[] pboW = new int[PBO_RING_SIZE];
+    private final int[] pboH = new int[PBO_RING_SIZE];
+    private final int[] pboX = new int[PBO_RING_SIZE];
+    private final int[] pboY = new int[PBO_RING_SIZE];
+    private final int[] pboRadius = new int[PBO_RING_SIZE];
+    private final int[] pboHandleMax = new int[PBO_RING_SIZE];
+    private int pboWriteSlot;
+    private int pboLatestSlot = -1;
 
     public Framebuffer getFramebuffer()
     {
@@ -300,14 +310,14 @@ public class StencilFormFramebuffer
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glReadPixels(x0, y0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, bytes);
 
-        this.asyncPending = false;
+        this.discardPendingAsync();
         this.resolvePickFromBuffer(bytes, x0, y0, w, h, x, y, radius, handleMax);
     }
 
     /**
      * Queue a non-blocking PBO DMA readback right after rendering the stencil pass so the GPU
-     * never stalls the CPU waiting for the render to finish. Harvested on the next frame via
-     * {@link #finishAsyncPick()}.
+     * never stalls the CPU waiting for the render to finish. Harvested when its fence signals
+     * via {@link #pollAsyncPick()} or synchronously on click via {@link #finishAsyncPick()}.
      */
     public void pickAsync(int x, int y, int radius, int handleMax)
     {
@@ -316,11 +326,8 @@ public class StencilFormFramebuffer
             return;
         }
 
-        /* Harvest any completed previous pass before reusing the PBO. */
-        if (this.asyncPending)
-        {
-            this.finishAsyncPick();
-        }
+        /* Harvest any already-completed readbacks first (zero blocking). */
+        this.pollAsyncPick();
 
         Texture texture = this.framebuffer.getMainTexture();
         int r = Math.max(0, radius);
@@ -334,40 +341,57 @@ public class StencilFormFramebuffer
         if (w <= 0 || h <= 0)
         {
             this.index = 0;
-            this.asyncPending = false;
+            this.discardPendingAsync();
 
+            return;
+        }
+
+        int slot = this.pboWriteSlot;
+
+        /* If the whole 3-slot ring is still busy on the GPU, skip queuing another hover readback
+         * rather than stalling the GPU pipeline; next frame's poll will harvest the completed one. */
+        if (this.pboPending[slot])
+        {
             return;
         }
 
         int needed = w * h * 4;
 
-        if (this.asyncPbo <= 0)
+        if (this.pboIds[slot] <= 0)
         {
-            this.asyncPbo = GL15.glGenBuffers();
+            this.pboIds[slot] = GL15.glGenBuffers();
         }
 
         try
         {
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.asyncPbo);
+            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.pboIds[slot]);
 
-            if (this.asyncPboCapacity < needed)
+            if (this.pboCaps[slot] < needed)
             {
                 GL15.glBufferData(GL21.GL_PIXEL_PACK_BUFFER, needed, GL15.GL_STREAM_READ);
-                this.asyncPboCapacity = needed;
+                this.pboCaps[slot] = needed;
             }
 
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
             GL11.glReadPixels(x0, y0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L);
 
-            this.asyncX0 = x0;
-            this.asyncY0 = y0;
-            this.asyncW = w;
-            this.asyncH = h;
-            this.asyncX = x;
-            this.asyncY = y;
-            this.asyncRadius = r;
-            this.asyncHandleMax = handleMax;
-            this.asyncPending = true;
+            if (this.pboFences[slot] != 0L)
+            {
+                org.lwjgl.opengl.GL32.glDeleteSync(this.pboFences[slot]);
+            }
+
+            this.pboFences[slot] = org.lwjgl.opengl.GL32.glFenceSync(org.lwjgl.opengl.GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            this.pboX0[slot] = x0;
+            this.pboY0[slot] = y0;
+            this.pboW[slot] = w;
+            this.pboH[slot] = h;
+            this.pboX[slot] = x;
+            this.pboY[slot] = y;
+            this.pboRadius[slot] = r;
+            this.pboHandleMax[slot] = handleMax;
+            this.pboPending[slot] = true;
+            this.pboLatestSlot = slot;
+            this.pboWriteSlot = (slot + 1) % PBO_RING_SIZE;
         }
         finally
         {
@@ -376,18 +400,95 @@ public class StencilFormFramebuffer
     }
 
     /**
-     * Harvest the result of the previous frame's {@link #pickAsync} call (already finished on the GPU).
+     * Non-blocking poll for hover preview: harvests the newest completed PBO whose GPU fence
+     * has already signaled, without ever stalling the CPU/GPU pipeline.
+     */
+    public boolean pollAsyncPick()
+    {
+        int readySlot = -1;
+
+        for (int step = 0; step < PBO_RING_SIZE; step++)
+        {
+            int slot = (this.pboWriteSlot + step) % PBO_RING_SIZE;
+
+            if (!this.pboPending[slot])
+            {
+                continue;
+            }
+
+            long fence = this.pboFences[slot];
+            boolean signaled = fence == 0L;
+
+            if (!signaled)
+            {
+                int status = org.lwjgl.opengl.GL32.glClientWaitSync(fence, 0, 0L);
+                signaled = status == org.lwjgl.opengl.GL32.GL_ALREADY_SIGNALED
+                    || status == org.lwjgl.opengl.GL32.GL_CONDITION_SATISFIED;
+            }
+
+            if (signaled)
+            {
+                if (readySlot != -1)
+                {
+                    this.releaseSlot(readySlot);
+                }
+
+                readySlot = slot;
+            }
+        }
+
+        if (readySlot != -1)
+        {
+            this.harvestSlot(readySlot);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Blocking harvest for exact mouse clicks: waits for the newest queued PBO readback so
+     * clicks always resolve against the exact frame under the cursor.
      */
     public boolean finishAsyncPick()
     {
-        if (!this.asyncPending || this.asyncPbo <= 0)
+        int slot = this.pboLatestSlot;
+
+        if (slot < 0 || !this.pboPending[slot])
         {
-            return false;
+            return this.pollAsyncPick();
         }
 
-        this.asyncPending = false;
+        for (int i = 0; i < PBO_RING_SIZE; i++)
+        {
+            if (i != slot && this.pboPending[i])
+            {
+                this.releaseSlot(i);
+            }
+        }
 
-        int needed = this.asyncW * this.asyncH * 4;
+        this.harvestSlot(slot);
+
+        return true;
+    }
+
+    private void harvestSlot(int slot)
+    {
+        this.pboPending[slot] = false;
+
+        if (this.pboLatestSlot == slot)
+        {
+            this.pboLatestSlot = -1;
+        }
+
+        if (this.pboFences[slot] != 0L)
+        {
+            org.lwjgl.opengl.GL32.glDeleteSync(this.pboFences[slot]);
+            this.pboFences[slot] = 0L;
+        }
+
+        int needed = this.pboW[slot] * this.pboH[slot] * 4;
 
         if (this.pickBuffer == null || this.pickBuffer.capacity() < needed)
         {
@@ -400,7 +501,7 @@ public class StencilFormFramebuffer
 
         try
         {
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.asyncPbo);
+            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, this.pboIds[slot]);
             GL15.glGetBufferSubData(GL21.GL_PIXEL_PACK_BUFFER, 0L, bytes);
         }
         finally
@@ -408,9 +509,35 @@ public class StencilFormFramebuffer
             GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
         }
 
-        this.resolvePickFromBuffer(bytes, this.asyncX0, this.asyncY0, this.asyncW, this.asyncH, this.asyncX, this.asyncY, this.asyncRadius, this.asyncHandleMax);
+        this.resolvePickFromBuffer(bytes, this.pboX0[slot], this.pboY0[slot], this.pboW[slot], this.pboH[slot],
+            this.pboX[slot], this.pboY[slot], this.pboRadius[slot], this.pboHandleMax[slot]);
+    }
 
-        return true;
+    private void releaseSlot(int slot)
+    {
+        this.pboPending[slot] = false;
+
+        if (this.pboLatestSlot == slot)
+        {
+            this.pboLatestSlot = -1;
+        }
+
+        if (this.pboFences[slot] != 0L)
+        {
+            org.lwjgl.opengl.GL32.glDeleteSync(this.pboFences[slot]);
+            this.pboFences[slot] = 0L;
+        }
+    }
+
+    private void discardPendingAsync()
+    {
+        for (int i = 0; i < PBO_RING_SIZE; i++)
+        {
+            if (this.pboPending[i])
+            {
+                this.releaseSlot(i);
+            }
+        }
     }
 
     private void resolvePickFromBuffer(ByteBuffer bytes, int x0, int y0, int w, int h, int x, int y, int radius, int handleMax)
@@ -476,7 +603,7 @@ public class StencilFormFramebuffer
     public void clearPicking()
     {
         this.index = 0;
-        this.asyncPending = false;
+        this.discardPendingAsync();
         this.indexMap.clear();
     }
 
@@ -484,7 +611,7 @@ public class StencilFormFramebuffer
     public void clearIndex()
     {
         this.index = 0;
-        this.asyncPending = false;
+        this.discardPendingAsync();
     }
 
     public boolean hasPicked()

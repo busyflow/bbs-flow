@@ -990,7 +990,7 @@ public class ModelFormRenderer extends FormRenderer<ModelForm> implements ITicka
 
         if (hasBodyParts || hasEquipped)
         {
-            this.captureMatrices(model);
+            this.captureMatrices(model, false);
         }
 
         if (hasEquipped)
@@ -1628,8 +1628,13 @@ public class ModelFormRenderer extends FormRenderer<ModelForm> implements ITicka
 
     private void captureMatrices(ModelInstance model)
     {
+        this.captureMatrices(model, true);
+    }
+
+    private void captureMatrices(ModelInstance model, boolean includeEvaluatedRotation)
+    {
         this.bones.clear();
-        model.captureMatrices(this.bones);
+        model.captureMatrices(this.bones, includeEvaluatedRotation);
         if (this.splineMotion != null)
         {
             for (Map.Entry<String, MatrixCacheEntry> entry : this.bones.entrySet())
@@ -1643,67 +1648,79 @@ public class ModelFormRenderer extends FormRenderer<ModelForm> implements ITicka
     @Override
     public void renderBodyParts(FormRenderingContext context)
     {
-        context.stack.push();
-        if (context.world != null)
+        List<BodyPart> parts = this.form.parts.getAllTyped();
+
+        if (!parts.isEmpty())
         {
-            context.world.push();
-        }
-
-        ModelInstance carrier = this.getModel();
-        Matrix4f root = new Matrix4f(context.stack.peek().getPositionMatrix());
-
-        for (BodyPart part : this.form.parts.getAllTyped())
-        {
-            boolean snowballParticle = this.form.isSnowballModel()
-                && part.getForm() instanceof ParticleForm pf
-                && ("snowball_trail".equals(pf.effect.get()) || "snowball_impact".equals(pf.effect.get()));
-            Matrix4f bone = this.bones.get(part.bone.get()).matrix();
-            Matrix4f matrix = part.filterBoneMatrix(bone);
-
             context.stack.push();
             if (context.world != null)
             {
                 context.world.push();
             }
 
-            if (snowballParticle)
-            {
-                /* Keep snowball trail/impact particles at full size even when the snowball's
-                 * own Transform is scaled to 0 (e.g. hiding the snowball body on impact). */
-                Matrix4f stackMat = context.stack.peek().getPositionMatrix();
-                stackMat.translation(stackMat.m30(), stackMat.m31(), stackMat.m32());
-                context.stack.peek().getNormalMatrix().identity();
+            ModelInstance carrier = this.getModel();
+            Matrix4f root = new Matrix4f(context.stack.peek().getPositionMatrix());
 
-                if (context.world != null)
-                {
-                    Matrix4f worldMat = context.world.peek().getPositionMatrix();
-                    worldMat.translation(worldMat.m30(), worldMat.m31(), worldMat.m32());
-                    context.world.peek().getNormalMatrix().identity();
-                }
-            }
-            else if (matrix != null)
+            for (int i = 0, c = parts.size(); i < c; i++)
             {
-                MatrixStackUtils.multiply(context.stack, matrix);
-                if (context.world != null)
-                {
-                    MatrixStackUtils.multiply(context.world, matrix);
-                }
-            }
-            else
-            {
-                this.applySplineMotion(context.stack);
-                context.stack.multiply(RotationAxis.POSITIVE_Y.rotation(MathUtils.PI));
-                if (context.world != null)
-                {
-                    this.applySplineMotion(context.world);
-                    context.world.multiply(RotationAxis.POSITIVE_Y.rotation(MathUtils.PI));
-                }
-            }
+                BodyPart part = parts.get(i);
+                boolean snowballParticle = this.form.isSnowballModel()
+                    && part.getForm() instanceof ParticleForm pf
+                    && ("snowball_trail".equals(pf.effect.get()) || "snowball_impact".equals(pf.effect.get()));
+                Matrix4f bone = this.bones.get(part.bone.get()).matrix();
+                Matrix4f matrix = part.filterBoneMatrix(bone);
 
-            /* The bone the part is worn on, whole (not filtered like the part's frame), as a box to stay in. */
-            CarrierClip.push(carrier != null && carrier.model instanceof Model cubic ? CarrierClip.of(cubic, part.bone.get(), root, bone) : null);
-            this.renderBodyPart(part, context);
-            CarrierClip.pop();
+                context.stack.push();
+                if (context.world != null)
+                {
+                    context.world.push();
+                }
+
+                if (snowballParticle)
+                {
+                    /* Keep snowball trail/impact particles at full size even when the snowball's
+                     * own Transform is scaled to 0 (e.g. hiding the snowball body on impact). */
+                    Matrix4f stackMat = context.stack.peek().getPositionMatrix();
+                    stackMat.translation(stackMat.m30(), stackMat.m31(), stackMat.m32());
+                    context.stack.peek().getNormalMatrix().identity();
+
+                    if (context.world != null)
+                    {
+                        Matrix4f worldMat = context.world.peek().getPositionMatrix();
+                        worldMat.translation(worldMat.m30(), worldMat.m31(), worldMat.m32());
+                        context.world.peek().getNormalMatrix().identity();
+                    }
+                }
+                else if (matrix != null)
+                {
+                    MatrixStackUtils.multiply(context.stack, matrix);
+                    if (context.world != null)
+                    {
+                        MatrixStackUtils.multiply(context.world, matrix);
+                    }
+                }
+                else
+                {
+                    this.applySplineMotion(context.stack);
+                    context.stack.multiply(RotationAxis.POSITIVE_Y.rotation(MathUtils.PI));
+                    if (context.world != null)
+                    {
+                        this.applySplineMotion(context.world);
+                        context.world.multiply(RotationAxis.POSITIVE_Y.rotation(MathUtils.PI));
+                    }
+                }
+
+                /* The bone the part is worn on, whole (not filtered like the part's frame), as a box to stay in. */
+                CarrierClip.push(carrier != null && carrier.model instanceof Model cubic ? CarrierClip.of(cubic, part.bone.get(), root, bone) : null);
+                this.renderBodyPart(part, context);
+                CarrierClip.pop();
+
+                context.stack.pop();
+                if (context.world != null)
+                {
+                    context.world.pop();
+                }
+            }
 
             context.stack.pop();
             if (context.world != null)
@@ -1713,11 +1730,6 @@ public class ModelFormRenderer extends FormRenderer<ModelForm> implements ITicka
         }
 
         this.bones.clear();
-        context.stack.pop();
-        if (context.world != null)
-        {
-            context.world.pop();
-        }
     }
 
     @Override
@@ -1841,12 +1853,21 @@ public class ModelFormRenderer extends FormRenderer<ModelForm> implements ITicka
 
         if (anchor == null || anchor.isEmpty())
         {
-            if (this.form.splines.getAllTyped().stream().anyMatch(spline -> spline.moveModel.get() && this.form.splineIK.get().get(spline.getId()).influence > 0F))
+            List<mchorse.bbs_mod.cubic.spline.SplineIK> splines = this.form.splines.getAllTyped();
+
+            for (int i = 0, c = splines.size(); i < c; i++)
             {
-                this.ensureAnimator(transition);
-                Vector3f movedOrigin = this.sampleBoneOrigin(entity, transition, null, false);
-                if (movedOrigin != null) return movedOrigin;
+                mchorse.bbs_mod.cubic.spline.SplineIK spline = splines.get(i);
+
+                if (spline.moveModel.get() && this.form.splineIK.get().get(spline.getId()).influence > 0F)
+                {
+                    this.ensureAnimator(transition);
+                    Vector3f movedOrigin = this.sampleBoneOrigin(entity, transition, null, false);
+                    if (movedOrigin != null) return movedOrigin;
+                    break;
+                }
             }
+
             return super.getShadowDisplacement(entity, transition);
         }
 

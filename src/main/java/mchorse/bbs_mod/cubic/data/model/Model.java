@@ -353,11 +353,21 @@ public class Model implements IMapSerializable, IModel
 
             /* Compose the pose rotation into the orientation quaternion.
              * The euler readback above is kept for gizmo/IK; orient is the render truth past the first layer. */
-            group.composeOrient(Matrices.toQuaternionZYXDegrees(
-                (float) Math.toDegrees(transform.rotate.x),
-                (float) Math.toDegrees(transform.rotate.y),
-                (float) Math.toDegrees(transform.rotate.z)
-            ));
+            if (group.orient == null)
+            {
+                if (group.current.rotate.x != 0F || group.current.rotate.y != 0F || group.current.rotate.z != 0F)
+                {
+                    group.orient = Matrices.toLocalRotationZYXDegrees(group.current.rotate);
+                }
+            }
+            else if (transform.rotate.x != 0F || transform.rotate.y != 0F || transform.rotate.z != 0F)
+            {
+                group.orient.mul(Matrices.toQuaternionZYXDegrees(
+                    (float) Math.toDegrees(transform.rotate.x),
+                    (float) Math.toDegrees(transform.rotate.y),
+                    (float) Math.toDegrees(transform.rotate.z)
+                ));
+            }
         }
     }
 

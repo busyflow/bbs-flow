@@ -14,6 +14,7 @@ import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 final class ModelPhysicsCache
@@ -123,11 +124,15 @@ final class ModelPhysicsCache
      * bone's {@code physics} property at solve time, so a film track or an edit shows up without
      * any cache to invalidate.
      */
-    /* One-slot per-frame memo - see ModelIKCache: the walk used to repeat per render pass. */
-    private static IModel lastModel;
-    private static ModelForm lastForm;
-    private static long lastEpoch;
-    private static Compiled lastCompiled;
+    /* Per-form per-frame memo so multi-actor scenes don't thrash a 1-slot cache. */
+    private static final IdentityHashMap<ModelForm, CacheEntry> CACHE = new IdentityHashMap<>(64);
+
+    private static final class CacheEntry
+    {
+        IModel model;
+        long epoch;
+        Compiled compiled;
+    }
 
     public static Compiled compile(IModel model, ModelForm form)
     {
@@ -136,17 +141,35 @@ final class ModelPhysicsCache
             return null;
         }
 
-        if (RenderFrame.isEnabled() && lastModel == model && lastForm == form && lastEpoch == RenderFrame.getEpoch())
+        if (!RenderFrame.isEnabled())
         {
-            return lastCompiled;
+            return compileFresh(model, form);
+        }
+
+        long epoch = RenderFrame.getEpoch();
+        CacheEntry entry = CACHE.get(form);
+
+        if (entry != null && entry.model == model && entry.epoch == epoch)
+        {
+            return entry.compiled;
         }
 
         Compiled compiled = compileFresh(model, form);
 
-        lastModel = model;
-        lastForm = form;
-        lastEpoch = RenderFrame.getEpoch();
-        lastCompiled = compiled;
+        if (entry == null)
+        {
+            if (CACHE.size() >= 512)
+            {
+                CACHE.clear();
+            }
+
+            entry = new CacheEntry();
+            CACHE.put(form, entry);
+        }
+
+        entry.model = model;
+        entry.epoch = epoch;
+        entry.compiled = compiled;
 
         return compiled;
     }

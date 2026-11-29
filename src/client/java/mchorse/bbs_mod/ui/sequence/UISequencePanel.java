@@ -629,6 +629,18 @@ public class UISequencePanel extends UIDataDashboardPanel<Sequence> implements I
         this.player.startRenderFrame(tickDelta);
     }
 
+    @Override
+    public boolean needsBackground()
+    {
+        return false;
+    }
+
+    @Override
+    public boolean isOpaquePanel()
+    {
+        return true;
+    }
+
     /**
      * Painted like the film editor: the base surface under everything, a dark backing behind the
      * preview, and the lighter input fields, so fields stand out from the panels they are on.

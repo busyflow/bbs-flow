@@ -157,7 +157,7 @@ public class DataPath
         {
             DataPath dataPath = (DataPath) obj;
 
-            return this.toString().equals(dataPath.toString());
+            return this.strings.equals(dataPath.strings);
         }
 
         return false;

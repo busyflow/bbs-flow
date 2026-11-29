@@ -145,6 +145,11 @@ public class UIKeyframeEditor extends UITimelinePanel
             return;
         }
 
+        if (this.editor == null && sheet == null)
+        {
+            return;
+        }
+
         if (this.editor != null && this.editor.getSheet() == sheet)
         {
             this.updateParameters();

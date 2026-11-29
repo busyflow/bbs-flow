@@ -2421,10 +2421,13 @@ public class UIReplayList extends UIList<ReplayListEntry>
                         {
                             mchorse.bbs_mod.utils.profiler.BBSProfiler.count(mchorse.bbs_mod.utils.profiler.BBSProfiler.Section.UI_PREVIEW_RENDERS);
                         }
-                        else
+                        else if (renderer != null)
                         {
                             context.batcher.clip(formX, y, PREVIEW, s, context);
-                            FormUtilsClient.renderUI(form, context, formX, formY, formX + PREVIEW, formY + PREVIEW);
+                            mchorse.bbs_mod.utils.profiler.BBSProfiler.count(mchorse.bbs_mod.utils.profiler.BBSProfiler.Section.UI_PREVIEW_RENDERS);
+                            mchorse.bbs_mod.utils.profiler.BBSProfiler.begin(mchorse.bbs_mod.utils.profiler.BBSProfiler.Timer.UI_PREVIEWS);
+                            renderer.renderUI(context, formX, formY, formX + PREVIEW, formY + PREVIEW);
+                            mchorse.bbs_mod.utils.profiler.BBSProfiler.end(mchorse.bbs_mod.utils.profiler.BBSProfiler.Timer.UI_PREVIEWS);
                             context.batcher.unclip(context);
                         }
                     }

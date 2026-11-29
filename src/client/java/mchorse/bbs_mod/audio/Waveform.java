@@ -96,8 +96,9 @@ public class Waveform
         }
 
         double pixelsPerScreenSecond = w / (endTime - (double) startTime);
+        int screenW = MinecraftClient.getInstance().getWindow().getScaledWidth();
         int visibleFirst = (int) Math.max(0L, -(long) x);
-        int visibleLast = (int) Math.min(w, (long) MinecraftClient.getInstance().getWindow().getWidth() - x);
+        int visibleLast = (int) Math.min(w, (long) screenW - x);
 
         if (visibleLast <= visibleFirst)
         {
@@ -108,8 +109,8 @@ public class Waveform
         double visibleEndTime = startTime + visibleLast / pixelsPerScreenSecond;
         int first = Math.max(0, (int) Math.floor(visibleStartTime * this.pixelsPerSecond / PREVIEW_TILE_WIDTH));
         int last = (int) Math.floor(Math.min(this.duration, visibleEndTime) * this.pixelsPerSecond / PREVIEW_TILE_WIDTH);
-
-        batcher.clip(x, y, w, h, 0, 0);
+        float clipLeft = x;
+        float clipRight = x + w;
 
         for (int tile = first; tile <= last; tile++)
         {
@@ -123,11 +124,20 @@ public class Waveform
             Texture texture = this.getPreviewTile(tile);
             float drawX = (float) (x + (tileStart - startTime) * pixelsPerScreenSecond);
             float drawW = (float) (PREVIEW_TILE_WIDTH * pixelsPerScreenSecond / this.pixelsPerSecond);
+            float drawEnd = drawX + drawW;
 
-            batcher.texturedBox(texture, color, drawX, y, drawW, h, 0, 0, PREVIEW_TILE_WIDTH, this.height);
+            if (drawEnd <= clipLeft || drawX >= clipRight || drawW <= 0F)
+            {
+                continue;
+            }
+
+            float clampedX1 = Math.max(clipLeft, drawX);
+            float clampedX2 = Math.min(clipRight, drawEnd);
+            float u1 = (clampedX1 - drawX) / drawW * PREVIEW_TILE_WIDTH;
+            float u2 = (clampedX2 - drawX) / drawW * PREVIEW_TILE_WIDTH;
+
+            batcher.texturedBox(texture, color, clampedX1, y, clampedX2 - clampedX1, h, u1, 0, u2, this.height);
         }
-
-        batcher.unclip(0, 0);
     }
 
     private Texture getPreviewTile(int index)
@@ -241,15 +251,21 @@ public class Waveform
         }
 
         double pixelsPerScreenSecond = w / (endTime - (double) startTime);
+        int screenW = MinecraftClient.getInstance().getWindow().getScaledWidth();
         int visibleFirst = (int) Math.max(0L, -(long) x);
-        int visibleLast = (int) Math.min(w, (long) MinecraftClient.getInstance().getWindow().getWidth() - x);
+        int visibleLast = (int) Math.min(w, (long) screenW - x);
 
         if (visibleLast <= visibleFirst)
         {
             return;
         }
 
-        long ppsQuarter = Math.max(1L, Math.round(pixelsPerScreenSecond * 4D));
+        /* Bucket zoom levels in quarter-octave steps so smooth zooming reuses cached tile textures
+         * instead of rasterizing and uploading new GL textures every single frame. */
+        double clampedPps = Math.max(0.25D, pixelsPerScreenSecond);
+        double bucketExp = Math.round(Math.log(clampedPps) / Math.log(2D) * 4D) / 4D;
+        double bucketPps = Math.pow(2D, bucketExp);
+        long ppsQuarter = Math.max(1L, Math.round(bucketPps * 4D));
         double tilePps = ppsQuarter / 4D;
         int tileHeight = Math.max(1, Math.min(256, h));
 
@@ -268,8 +284,8 @@ public class Waveform
         {
             int first = (int) firstD;
             int last = (int) lastD;
-
-            batcher.clip(x, y, w, h, 0, 0);
+            float clipLeft = x;
+            float clipRight = x + w;
 
             for (int tile = first; tile <= last; tile++)
             {
@@ -283,11 +299,20 @@ public class Waveform
                 Texture texture = this.getDetailedTile(ppsQuarter, tileHeight, tile);
                 float drawX = (float) (x + (tileStart - startTime) * pixelsPerScreenSecond);
                 float drawW = (float) (DETAILED_TILE_WIDTH * pixelsPerScreenSecond / tilePps);
+                float drawEnd = drawX + drawW;
 
-                batcher.texturedBox(texture, color, drawX, y, drawW, h, 0, 0, DETAILED_TILE_WIDTH, tileHeight);
+                if (drawEnd <= clipLeft || drawX >= clipRight || drawW <= 0F)
+                {
+                    continue;
+                }
+
+                float clampedX1 = Math.max(clipLeft, drawX);
+                float clampedX2 = Math.min(clipRight, drawEnd);
+                float u1 = (clampedX1 - drawX) / drawW * DETAILED_TILE_WIDTH;
+                float u2 = (clampedX2 - drawX) / drawW * DETAILED_TILE_WIDTH;
+
+                batcher.texturedBox(texture, color, clampedX1, y, clampedX2 - clampedX1, h, u1, 0, u2, tileHeight);
             }
-
-            batcher.unclip(0, 0);
 
             return;
         }
@@ -295,7 +320,7 @@ public class Waveform
         /* Fallback direct pass (also preserves Batcher2D.box targets for addon mixins such as RefreshedUI). */
         double secondsPerPixel = (endTime - (double) startTime) / w;
         int first = (int) Math.max(0L, -(long) x);
-        int last = (int) Math.min(w, (long) MinecraftClient.getInstance().getWindow().getWidth() - x);
+        int last = (int) Math.min(w, (long) screenW - x);
         float center = y + h / 2F;
         WaveformEnvelope.Range range = new WaveformEnvelope.Range();
         boolean wasBatching = batcher.isBatching();

@@ -541,9 +541,9 @@ public class UIFilmPreview extends UIWorldPreview
         this.updateExportBands();
 
         /* Inlined from UIWorldPreview.renderFrame / reserveIconBar so refreshedui's UIFilmPreviewMixin targets match */
-        Texture texture = BBSRendering.getTexture();
+        Texture texture = BBSRendering.getPreviewTexture();
 
-        context.batcher.flush();
+        context.batcher.flushBatch();
 
         if (texture != null)
         {

@@ -182,121 +182,136 @@ public class ProceduralAnimator implements IAnimator
         }
 
         /* For regular models */
-        if (model instanceof Model)
+        if (model instanceof Model cubic)
         {
-            ModelGroup leftArm = null;
-            ModelGroup rightArm = null;
-            ModelGroup leftLeg = null;
-            ModelGroup rightLeg = null;
-            ModelGroup torso = null;
-            ModelGroup headGroup = null;
+            ModelGroup anchorGroup = anchorBone.isEmpty() ? null : cubic.getGroup(anchorBone);
+            ModelGroup headGroup = headBone.isEmpty() ? null : cubic.getGroup(headBone);
+            ModelGroup rightArm = rightArmBone.isEmpty() ? null : cubic.getGroup(rightArmBone);
+            ModelGroup leftArm = leftArmBone.isEmpty() ? null : cubic.getGroup(leftArmBone);
+            ModelGroup torso = torsoBone.isEmpty() ? null : cubic.getGroup(torsoBone);
+            ModelGroup rightLeg = rightLegBone.isEmpty() ? null : cubic.getGroup(rightLegBone);
+            ModelGroup leftLeg = leftLegBone.isEmpty() ? null : cubic.getGroup(leftLegBone);
 
-            for (ModelGroup group : model.getAllGroups())
+            if (anchorGroup != null)
             {
-                if (!anchorBone.isEmpty() && group.id.equals(anchorBone))
+                if (target.isUsingRiptide())
                 {
-                    if (target.isUsingRiptide())
+                    /* Riptide spin was rotate.x·rotate2.y (a pitch then a Y spin
+                     * composed after); with rotate2 gone, hold that exact
+                     * composition as a quaternion (degrees for cubic current). */
+                    anchorGroup.current.rotationMode = Transform.RotationMode.QUATERNION;
+                    anchorGroup.current.quat.set(Matrices.toQuaternionZYXDegrees(-90.0F - pitch, 0F, 0F)
+                        .mul(Matrices.toQuaternionZYXDegrees(0F, age * -75.0F, 0F)));
+                }
+
+                if (target.isFallFlying())
+                {
+                    float roll = target.getRoll() + transition;
+                    float riptide = MathHelper.clamp(roll * roll / 100F, 0F, 1F);
+
+                    if (!target.isUsingRiptide())
                     {
-                        /* Riptide spin was rotate.x·rotate2.y (a pitch then a Y spin
-                         * composed after); with rotate2 gone, hold that exact
-                         * composition as a quaternion (degrees for cubic current). */
-                        group.current.rotationMode = Transform.RotationMode.QUATERNION;
-                        group.current.quat.set(Matrices.toQuaternionZYXDegrees(-90.0F - pitch, 0F, 0F)
-                            .mul(Matrices.toQuaternionZYXDegrees(0F, age * -75.0F, 0F)));
+                        anchorGroup.current.rotate.x = riptide * (-90 - pitch);
                     }
 
-                    if (target.isFallFlying())
+                    Vec3d look = target.getRotationVec(transition);
+                    Vec3d velocity = target.lerpVelocity(transition);
+                    double vl = velocity.horizontalLengthSquared();
+                    double ll = look.horizontalLengthSquared();
+
+                    if (vl > 0 && ll > 0)
                     {
-                        float roll = target.getRoll() + transition;
-                        float riptide = MathHelper.clamp(roll * roll / 100F, 0F, 1F);
+                        double m = (velocity.x * look.x + velocity.z * look.z) / Math.sqrt(vl * ll);
+                        double n = velocity.x * look.z - velocity.z * look.x;
 
-                        if (!target.isUsingRiptide())
-                        {
-                            group.current.rotate.x = riptide * (-90 - pitch);
-                        }
-
-                        Vec3d look = target.getRotationVec(transition);
-                        Vec3d velocity = target.lerpVelocity(transition);
-                        double vl = velocity.horizontalLengthSquared();
-                        double ll = look.horizontalLengthSquared();
-
-                        if (vl > 0 && ll > 0)
-                        {
-                            double m = (velocity.x * look.x + velocity.z * look.z) / Math.sqrt(vl * ll);
-                            double n = velocity.x * look.z - velocity.z * look.x;
-
-                            group.current.rotate.y = MathUtils.toDeg((float)(Math.signum(n) * Math.acos(m)));
-                        }
-                    }
-                    else if (leaningPitch > 0F)
-                    {
-                        float newPitch = target.isTouchingWater() ? -90F - pitch : -90F;
-
-                        group.current.rotate.x = MathHelper.lerp(leaningPitch, 0F, newPitch);
-
-                        if (target.getEntityPose() == EntityPose.SWIMMING)
-                        {
-                            group.current.translate.y -= 0.5F * 16F;
-                            group.current.translate.z += 0.3F * 16F;
-                        }
+                        anchorGroup.current.rotate.y = MathUtils.toDeg((float)(Math.signum(n) * Math.acos(m)));
                     }
                 }
-                else if (!headBone.isEmpty() && group.id.equals(headBone))
+                else if (leaningPitch > 0F)
                 {
-                    headGroup = group;
-                    /* The look direction must not erase the authored sneaking head offset. */
-                    float sneakX = target.isSneaking() ? group.current.rotate.x - group.initial.rotate.x : 0F;
-                    float sneakY = target.isSneaking() ? group.current.rotate.y - group.initial.rotate.y : 0F;
-                    if (target.isSneaking()) group.current.rotate.x = group.initial.rotate.x;
-                    group.current.rotate.y = -yaw;
+                    float newPitch = target.isTouchingWater() ? -90F - pitch : -90F;
 
-                    if (isRolling)
+                    anchorGroup.current.rotate.x = MathHelper.lerp(leaningPitch, 0F, newPitch);
+
+                    if (target.getEntityPose() == EntityPose.SWIMMING)
                     {
-                        group.current.rotate.x = 45;
+                        anchorGroup.current.translate.y -= 0.5F * 16F;
+                        anchorGroup.current.translate.z += 0.3F * 16F;
                     }
-                    else if (leaningPitch > 0F)
-                    {
-                        group.current.rotate.x = this.lerpAngle(leaningPitch, group.current.rotate.x, isInSwimmingPose ? 45 : -pitch);
-                    }
-                    else
-                    {
-                        group.current.rotate.x = -pitch;
-                    }
-                    group.current.rotate.x += sneakX;
-                    group.current.rotate.y += sneakY;
                 }
-                else if (!rightArmBone.isEmpty() && group.id.equals(rightArmBone))
-                {
-                    group.current.rotate.x += MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F) * 2.0F * limbSpeed * 0.5F / coefficient);
-                    group.current.rotate.z += MathUtils.toDeg(1F * (MathHelper.cos(-age * 0.09F) * 0.05F + 0.05F));
-                    group.current.rotate.x += MathUtils.toDeg(1F * MathHelper.sin(-age * 0.067F) * 0.05F);
+            }
 
-                    rightArm = group;
-                }
-                else if (!leftArmBone.isEmpty() && group.id.equals(leftArmBone))
-                {
-                    group.current.rotate.x += MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F + 3.1415927F) * 2.0F * limbSpeed * 0.5F / coefficient);
-                    group.current.rotate.z += MathUtils.toDeg(-1F * (MathHelper.cos(-age * 0.09F) * 0.05F + 0.05F));
-                    group.current.rotate.x += MathUtils.toDeg(-1F * MathHelper.sin(-age * 0.067F) * 0.05F);
+            if (headGroup != null && headGroup != anchorGroup)
+            {
+                /* The look direction must not erase the authored sneaking head offset. */
+                float sneakX = target.isSneaking() ? headGroup.current.rotate.x - headGroup.initial.rotate.x : 0F;
+                float sneakY = target.isSneaking() ? headGroup.current.rotate.y - headGroup.initial.rotate.y : 0F;
+                if (target.isSneaking()) headGroup.current.rotate.x = headGroup.initial.rotate.x;
+                headGroup.current.rotate.y = -yaw;
 
-                    leftArm = group;
-                }
-                else if (!torsoBone.isEmpty() && group.id.equals(torsoBone))
+                if (isRolling)
                 {
-                    torso = group;
+                    headGroup.current.rotate.x = 45;
                 }
-                else if (!rightLegBone.isEmpty() && group.id.equals(rightLegBone))
+                else if (leaningPitch > 0F)
                 {
-                    group.current.rotate.x = MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F + 3.1415927F) * 1.4F * limbSpeed / coefficient);
+                    headGroup.current.rotate.x = this.lerpAngle(leaningPitch, headGroup.current.rotate.x, isInSwimmingPose ? 45 : -pitch);
+                }
+                else
+                {
+                    headGroup.current.rotate.x = -pitch;
+                }
+                headGroup.current.rotate.x += sneakX;
+                headGroup.current.rotate.y += sneakY;
+            }
+            else if (headGroup == anchorGroup)
+            {
+                headGroup = null;
+            }
 
-                    rightLeg = group;
-                }
-                else if (!leftLegBone.isEmpty() && group.id.equals(leftLegBone))
-                {
-                    group.current.rotate.x = MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F) * 1.4F * limbSpeed / coefficient);
+            if (rightArm != null && rightArm != anchorGroup && rightArm != headGroup)
+            {
+                rightArm.current.rotate.x += MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F) * 2.0F * limbSpeed * 0.5F / coefficient);
+                rightArm.current.rotate.z += MathUtils.toDeg(1F * (MathHelper.cos(-age * 0.09F) * 0.05F + 0.05F));
+                rightArm.current.rotate.x += MathUtils.toDeg(1F * MathHelper.sin(-age * 0.067F) * 0.05F);
+            }
+            else
+            {
+                rightArm = null;
+            }
 
-                    leftLeg = group;
-                }
+            if (leftArm != null && leftArm != anchorGroup && leftArm != headGroup && leftArm != rightArm)
+            {
+                leftArm.current.rotate.x += MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F + 3.1415927F) * 2.0F * limbSpeed * 0.5F / coefficient);
+                leftArm.current.rotate.z += MathUtils.toDeg(-1F * (MathHelper.cos(-age * 0.09F) * 0.05F + 0.05F));
+                leftArm.current.rotate.x += MathUtils.toDeg(-1F * MathHelper.sin(-age * 0.067F) * 0.05F);
+            }
+            else
+            {
+                leftArm = null;
+            }
+
+            if (torso == anchorGroup || torso == headGroup || torso == rightArm || torso == leftArm)
+            {
+                torso = null;
+            }
+
+            if (rightLeg != null && rightLeg != anchorGroup && rightLeg != headGroup && rightLeg != rightArm && rightLeg != leftArm && rightLeg != torso)
+            {
+                rightLeg.current.rotate.x = MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F + 3.1415927F) * 1.4F * limbSpeed / coefficient);
+            }
+            else
+            {
+                rightLeg = null;
+            }
+
+            if (leftLeg != null && leftLeg != anchorGroup && leftLeg != headGroup && leftLeg != rightArm && leftLeg != leftArm && leftLeg != torso && leftLeg != rightLeg)
+            {
+                leftLeg.current.rotate.x = MathUtils.toDeg(MathHelper.cos(limbPhase * 0.6662F) * 1.4F * limbSpeed / coefficient);
+            }
+            else
+            {
+                leftLeg = null;
             }
 
             /* Vanilla seats a rider right here, after the base angles and before the arms are

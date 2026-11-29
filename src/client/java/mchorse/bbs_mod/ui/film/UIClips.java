@@ -1978,13 +1978,15 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
 
             if (fadeIn)
             {
-                envelope.fadeIn.set(Math.max(0F, Math.min(fades.x + delta, duration - fades.y)));
-                envelope.fadeOut.set(fades.y);
+                float nextIn = Math.max(0F, Math.min(fades.x + delta, duration - fades.y));
+                if (envelope.fadeIn.get() != nextIn) envelope.fadeIn.set(nextIn);
+                if (envelope.fadeOut.get() != fades.y) envelope.fadeOut.set(fades.y);
             }
             else
             {
-                envelope.fadeIn.set(fades.x);
-                envelope.fadeOut.set(Math.max(0F, Math.min(fades.y - delta, duration - fades.x)));
+                float nextOut = Math.max(0F, Math.min(fades.y - delta, duration - fades.x));
+                if (envelope.fadeIn.get() != fades.x) envelope.fadeIn.set(fades.x);
+                if (envelope.fadeOut.get() != nextOut) envelope.fadeOut.set(nextOut);
             }
 
             envelope.updateEnabled();
@@ -2214,9 +2216,9 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
             clip.shiftLeft(newTick);
         }
 
-        clip.tick.set(newTick);
-        clip.duration.set(newDuration);
-        clip.layer.set(newLayer);
+        if (clip.tick.get() != newTick) clip.tick.set(newTick);
+        if (clip.duration.get() != newDuration) clip.duration.set(newDuration);
+        if (clip.layer.get() != newLayer) clip.layer.set(newLayer);
     }
 
     private void captureSelection(Area area)
@@ -2299,6 +2301,8 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
         batcher.unclip(context);
         batcher.clipBox(this.vertical.area.x, rulerBottom, this.vertical.area.ex(), this.vertical.area.ey(), context);
 
+        int totalDuration = this.clips.calculateDuration();
+
         if (BBSSettings.editorTimelineGrid.get())
         {
             TimelineRulerRenderer.renderGrid(
@@ -2306,7 +2310,7 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
                 area,
                 rulerBottom,
                 (int) this.xAxis.getMinValue(),
-                this.clips.calculateDuration(),
+                totalDuration,
                 this::toGraphX,
                 TimeUtils::formatTime
             );
@@ -2339,12 +2343,14 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
 
             renderer.renderClip(context, this, clip, clipArea, selected, this.delegate.getClip() == clip);
 
-            if (!selected && !this.grabbing && !this.marquee.isPressed() && clipArea.isInside(context))
+            boolean insideClip = clipArea.isInside(context);
+
+            if (!selected && !this.grabbing && !this.marquee.isPressed() && insideClip)
             {
                 context.batcher.outline(clipArea.x, clipArea.y, clipArea.ex(), clipArea.ey(), Colors.WHITE);
             }
 
-            int clipHandle = this.getClipHandle(clip, context, clipHeight);
+            int clipHandle = (insideClip || (selected && this.grabMode != 0)) ? this.getClipHandle(clip, context, clipHeight) : -1;
             int color = this.grabMode != 0 ? Colors.WHITE : Colors.A50;
 
             boolean fading = selected && (this.grabMode == 3 || this.grabMode == 4);
@@ -2378,7 +2384,7 @@ public class UIClips extends UITimelineCanvas implements IFileDropTarget
         float displayCursor = this.delegate.getTimelineCursor(context.getTransition());
         float targetCursor = running ? this.delegate.getCursor(context.getTransition()) : displayCursor;
         float cx = this.toGraphXF(this.smoothPlayhead(targetCursor, running));
-        String label = TimeUtils.formatCursorTime(displayCursor) + "/" + TimeUtils.formatTime(this.clips.calculateDuration());
+        String label = TimeUtils.formatCursorTime(displayCursor) + "/" + TimeUtils.formatTime(totalDuration);
 
         renderCursor(context, label, area, cx);
         this.renderSelection(context);

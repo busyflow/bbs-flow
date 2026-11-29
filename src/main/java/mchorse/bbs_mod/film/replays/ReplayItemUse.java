@@ -35,6 +35,31 @@ public class ReplayItemUse
      */
     public static ItemUsePose.Use compute(Replay replay, float tick, boolean mainHand)
     {
+        List<Clip> clips = replay.actions.get();
+
+        if (clips.isEmpty())
+        {
+            return null;
+        }
+
+        boolean hasMatchingUseClip = false;
+
+        for (int i = 0, c = clips.size(); i < c; i++)
+        {
+            Clip clip = clips.get(i);
+
+            if (clip instanceof UseItemActionClip useClip && useClip.hand.get() == mainHand)
+            {
+                hasMatchingUseClip = true;
+                break;
+            }
+        }
+
+        if (!hasMatchingUseClip)
+        {
+            return null;
+        }
+
         ItemStack displayed = mainHand
             ? replay.keyframes.getMainHandStack(tick)
             : itemAt(replay.keyframes.offHand, tick);
@@ -43,8 +68,10 @@ public class ReplayItemUse
         float latest = Float.NEGATIVE_INFINITY;
         List<Float> fires = new ArrayList<>();
 
-        for (Clip clip : replay.actions.get())
+        for (int i = 0, c = clips.size(); i < c; i++)
         {
+            Clip clip = clips.get(i);
+
             if (!(clip instanceof UseItemActionClip useClip) || useClip.hand.get() != mainHand)
             {
                 continue;

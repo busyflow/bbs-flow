@@ -57,6 +57,33 @@ public class FilmEntityRenderer
 {
     private static final BlockPos.Mutable TEMP_POS = new BlockPos.Mutable();
     private static final Matrix4f TEMP_TARGET_WORLD = new Matrix4f();
+    private static final java.util.List<FormRenderingContext> CONTEXT_POOL = new java.util.ArrayList<>(4);
+    private static int contextPoolDepth;
+
+    private static FormRenderingContext acquireFormContext()
+    {
+        int idx = contextPoolDepth++;
+
+        if (idx >= CONTEXT_POOL.size())
+        {
+            FormRenderingContext ctx = new FormRenderingContext();
+            CONTEXT_POOL.add(ctx);
+            return ctx;
+        }
+
+        FormRenderingContext ctx = CONTEXT_POOL.get(idx);
+        ctx.modelRenderer = false;
+        ctx.modelRendererTick = 0L;
+        return ctx;
+    }
+
+    private static void releaseFormContext()
+    {
+        if (contextPoolDepth > 0)
+        {
+            contextPoolDepth--;
+        }
+    }
 
     public static void renderEntity(FilmControllerContext context)
     {
@@ -188,7 +215,7 @@ public class FilmEntityRenderer
 
         int overlay = OverlayTexture.packUv(OverlayTexture.getU(0F), OverlayTexture.getV(entity.getHurtTimer() > 0));
 
-        FormRenderingContext formContext = new FormRenderingContext()
+        FormRenderingContext formContext = acquireFormContext()
             .set(FormRenderType.ENTITY, entity, stack, light, overlay, transition)
             .camera(camera)
             .stencilMap(context.map)
@@ -231,6 +258,8 @@ public class FilmEntityRenderer
         }
         finally
         {
+            releaseFormContext();
+
             if (pushFog)
             {
                 RenderSystem.setShaderFogStart(prevFogStart);

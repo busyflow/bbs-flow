@@ -15,6 +15,7 @@ import org.joml.Vector3f;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -62,13 +63,14 @@ public final class ModelConstraintsRuntime
         }
     }
 
-    /* One-slot per-frame memo - the walk used to run twice per form per frame (physics asks
-     * once, the constraints stage once). Track overrides land before renders, so within a
-     * frame the map cannot change; the epoch re-reads it next frame. */
-    private static ModelInstance lastInstance;
-    private static Object lastForm;
-    private static long lastEpoch;
-    private static Map<String, BoneConstraint> lastBones;
+    /* Per-form per-frame memo so multi-actor scenes don't thrash a 1-slot cache. */
+    private static final IdentityHashMap<ModelForm, CacheEntry> CACHE = new IdentityHashMap<>(64);
+
+    private static final class CacheEntry
+    {
+        long epoch;
+        Map<String, BoneConstraint> bones;
+    }
 
     /**
      * The form's enabled constraints by bone name, read fresh from the bone properties each
@@ -81,17 +83,34 @@ public final class ModelConstraintsRuntime
             return Collections.emptyMap();
         }
 
-        if (RenderFrame.isEnabled() && lastInstance == instance && lastForm == form && lastEpoch == RenderFrame.getEpoch())
+        if (!RenderFrame.isEnabled())
         {
-            return lastBones;
+            return collectBones(form);
+        }
+
+        long epoch = RenderFrame.getEpoch();
+        CacheEntry entry = CACHE.get(form);
+
+        if (entry != null && entry.epoch == epoch)
+        {
+            return entry.bones;
         }
 
         Map<String, BoneConstraint> bones = collectBones(form);
 
-        lastInstance = instance;
-        lastForm = form;
-        lastEpoch = RenderFrame.getEpoch();
-        lastBones = bones;
+        if (entry == null)
+        {
+            if (CACHE.size() >= 512)
+            {
+                CACHE.clear();
+            }
+
+            entry = new CacheEntry();
+            CACHE.put(form, entry);
+        }
+
+        entry.epoch = epoch;
+        entry.bones = bones;
 
         return bones;
     }

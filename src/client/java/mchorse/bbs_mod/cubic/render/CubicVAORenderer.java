@@ -302,7 +302,11 @@ public class CubicVAORenderer extends CubicCubeRenderer
 
             FormTranslucentQueue.setPassMode(this.program, FormTranslucentQueue.PASS_OPAQUE);
             ModelVAORenderer.render(this.program, vao, captured, capturedNormal, r, g, b, a, light, overlay);
-            FormTranslucentQueue.setPassMode(this.program, FormTranslucentQueue.PASS_SINGLE);
+
+            if (!ModelVAORenderer.isInPass(this.program))
+            {
+                FormTranslucentQueue.setPassMode(this.program, FormTranslucentQueue.PASS_SINGLE);
+            }
 
             FormTranslucentQueue.add(new FormTranslucentQueue.ModelVAOCommand(vao, texture, captured, capturedNormal, r, g, b, a, light, overlay, this.model.isCulling())
                 .overlayColor(overlayColor));
@@ -322,6 +326,8 @@ public class CubicVAORenderer extends CubicCubeRenderer
         }
         else
         {
+            FormTranslucentQueue.setPassMode(this.program, FormTranslucentQueue.PASS_SINGLE);
+
             if (modelView != null)
             {
                 ModelVAORenderer.render(this.program, vao, modelView, normalMat, r, g, b, a, light, overlay);

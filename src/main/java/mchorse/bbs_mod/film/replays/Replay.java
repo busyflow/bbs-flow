@@ -74,29 +74,32 @@ public class Replay extends ValueGroup
         this.add(this.form);
         this.add(this.anchor);
         this.add(this.keyframes);
-        this.add(this.properties);
+        /* Client-visual/editor-only subtrees: full film saves serialize them normally, while
+         * opting out of live server sync eliminates per-edit pose serialization and full-film
+         * resync storms on client-created property channels. */
+        this.add(this.properties.unsynced());
         this.add(this.actions);
 
         this.add(this.enabled);
-        this.add(this.category);
-        this.add(this.label);
-        this.add(this.nameTag);
-        this.add(this.nameTagHeight);
-        this.add(this.shadow);
-        this.add(this.shadowSize);
-        this.add(this.shadowFollow);
-        this.add(this.shadowOffset);
+        this.add(this.category.unsynced());
+        this.add(this.label.unsynced());
+        this.add(this.nameTag.unsynced());
+        this.add(this.nameTagHeight.unsynced());
+        this.add(this.shadow.unsynced());
+        this.add(this.shadowSize.unsynced());
+        this.add(this.shadowFollow.unsynced());
+        this.add(this.shadowOffset.unsynced());
         this.add(this.looping);
 
         this.add(this.actor);
         this.add(this.actorPickup);
         this.add(this.fp);
-        this.add(this.relative);
-        this.add(this.relativeOffset);
+        this.add(this.relative.unsynced());
+        this.add(this.relativeOffset.unsynced());
 
-        this.add(this.axesPreview);
-        this.add(this.axesPreviewBone);
-        this.add(this.motionPaths);
+        this.add(this.axesPreview.unsynced());
+        this.add(this.axesPreviewBone.unsynced());
+        this.add(this.motionPaths.unsynced());
     }
 
     /**
@@ -141,8 +144,13 @@ public class Replay extends ValueGroup
     /** Tick is already in this replay's local time, like the other replay channels. */
     public Anchor evaluateAnchor(float tick)
     {
+        if (this.keyframes.anchor.isEmpty())
+        {
+            return this.anchor.getOriginalValue();
+        }
+
         var segment = this.keyframes.anchor.find(tick);
-        return segment == null ? this.anchor.getOriginalValue().copy() : segment.createInterpolated(this.anchor.getOriginalValue());
+        return segment == null ? this.anchor.getOriginalValue() : segment.createInterpolated(this.anchor.getOriginalValue());
     }
 
     public String getName()

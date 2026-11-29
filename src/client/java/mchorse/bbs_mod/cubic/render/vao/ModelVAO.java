@@ -138,7 +138,10 @@ public class ModelVAO implements IModelVAO
 
         if (!ModelVAORenderer.isInPass())
         {
-            GL30.glBindVertexArray(0);
+            if (!ModelVAORenderer.isInPass())
+            {
+                GL30.glBindVertexArray(0);
+            }
         }
     }
 
@@ -164,7 +167,10 @@ public class ModelVAO implements IModelVAO
                 GL30.glDrawArrays(GL30.GL_TRIANGLES, this.runs[i], this.runs[i + 1]);
             }
 
-            GL30.glBindVertexArray(0);
+            if (!ModelVAORenderer.isInPass())
+            {
+                GL30.glBindVertexArray(0);
+            }
         }
     }
 
@@ -229,25 +235,67 @@ public class ModelVAO implements IModelVAO
     }
 
     private static boolean everEnabledShaderAttribs;
+    private static int attribCacheType; /* 0 = invalid, 1 = full vao, 2 = simple vao2 */
+    private static float cachedR, cachedG, cachedB, cachedA;
+    private static int cachedLight, cachedOverlay;
+
+    public static void resetAttribCache()
+    {
+        attribCacheType = 0;
+    }
 
     /** Bind the VAO of the pair that matches the shader's format and set the draw's colour, light and overlay. */
     public static void bindForDraw(int vao, int vao2, VertexFormat format, float r, float g, float b, float a, int light, int overlay)
     {
-        boolean hasShaders = isShadersEnabled();
+        boolean inPass = ModelVAORenderer.isInPass();
+        boolean hasShaders = inPass ? ModelVAORenderer.isPassShadersEnabled() : isShadersEnabled();
         int bound = hasShaders || format == VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL ? vao : vao2;
 
         GL30.glBindVertexArray(bound);
 
         if (bound == vao)
         {
-            GL30.glVertexAttrib4f(Attributes.COLOR, r, g, b, a);
-            GL30.glVertexAttribI2i(Attributes.OVERLAY_UV, overlay & '\uffff', overlay >> 16 & '\uffff');
-            GL30.glVertexAttribI2i(Attributes.LIGHTMAP_UV, light & '\uffff', light >> 16 & '\uffff');
+            if (!inPass || attribCacheType != 1 || r != cachedR || g != cachedG || b != cachedB || a != cachedA)
+            {
+                GL30.glVertexAttrib4f(Attributes.COLOR, r, g, b, a);
+                cachedR = r;
+                cachedG = g;
+                cachedB = b;
+                cachedA = a;
+            }
+
+            if (!inPass || attribCacheType != 1 || overlay != cachedOverlay)
+            {
+                GL30.glVertexAttribI2i(Attributes.OVERLAY_UV, overlay & '\uffff', overlay >> 16 & '\uffff');
+                cachedOverlay = overlay;
+            }
+
+            if (!inPass || attribCacheType != 1 || light != cachedLight)
+            {
+                GL30.glVertexAttribI2i(Attributes.LIGHTMAP_UV, light & '\uffff', light >> 16 & '\uffff');
+                cachedLight = light;
+            }
+
+            attribCacheType = inPass ? 1 : 0;
         }
         else
         {
-            GL30.glVertexAttribI2i(2, light & '\uffff', light >> 16 & '\uffff');
-            GL30.glVertexAttrib4f(3, r, g, b, a);
+            if (!inPass || attribCacheType != 2 || light != cachedLight)
+            {
+                GL30.glVertexAttribI2i(2, light & '\uffff', light >> 16 & '\uffff');
+                cachedLight = light;
+            }
+
+            if (!inPass || attribCacheType != 2 || r != cachedR || g != cachedG || b != cachedB || a != cachedA)
+            {
+                GL30.glVertexAttrib4f(3, r, g, b, a);
+                cachedR = r;
+                cachedG = g;
+                cachedB = b;
+                cachedA = a;
+            }
+
+            attribCacheType = inPass ? 2 : 0;
         }
 
         if (hasShaders)

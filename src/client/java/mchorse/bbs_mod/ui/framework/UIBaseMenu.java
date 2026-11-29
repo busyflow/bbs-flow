@@ -366,28 +366,7 @@ public abstract class UIBaseMenu
      */
     public boolean isWorldOccluded()
     {
-        if (!this.root.isVisible())
-        {
-            return false;
-        }
-
-        java.util.List<mchorse.bbs_mod.ui.forms.UIFormPalette> palettes = this.root.getChildren(mchorse.bbs_mod.ui.forms.UIFormPalette.class);
-
-        for (int i = palettes.size() - 1; i >= 0; i--)
-        {
-            mchorse.bbs_mod.ui.forms.UIFormPalette palette = palettes.get(i);
-
-            if (palette.isFullScreenOpaque()
-                && palette.area.x <= this.viewport.x
-                && palette.area.y <= this.viewport.y
-                && palette.area.ex() >= this.viewport.ex()
-                && palette.area.ey() >= this.viewport.ey() - 24)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return this.root.isVisible() && this.root.hasFullScreenOpaqueFormPalette(this.viewport);
     }
 
     public void renderMenu(UIRenderingContext context, int mouseX, int mouseY)

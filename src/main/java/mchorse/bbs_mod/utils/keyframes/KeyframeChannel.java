@@ -256,16 +256,33 @@ public class KeyframeChannel <T> extends ValueList<Keyframe<T>>
         return this.interpolate(ticks, orDefault);
     }
 
+    private final KeyframeSegment<T> scratchSegment = new KeyframeSegment<>();
+
     public T interpolate(float ticks, T orDefault)
     {
+        if (this.list.isEmpty())
+        {
+            return orDefault;
+        }
+
+        if (this.loops.isEmpty())
+        {
+            KeyframeSegment<T> segment = this.findRawSegmentInto(ticks, this.scratchSegment);
+
+            if (segment == null)
+            {
+                return orDefault;
+            }
+
+            return segment.createInterpolated();
+        }
+
         KeyframeSegment<T> segment = this.findSegment(ticks);
 
         if (segment == null)
         {
             return orDefault;
         }
-
-        segment.setup(ticks);
 
         return segment.createInterpolated();
     }
@@ -437,6 +454,11 @@ public class KeyframeChannel <T> extends ValueList<Keyframe<T>>
 
     private KeyframeSegment<T> findRawSegment(float ticks)
     {
+        return this.findRawSegmentInto(ticks, null);
+    }
+
+    private KeyframeSegment<T> findRawSegmentInto(float ticks, KeyframeSegment<T> out)
+    {
         int size = this.list.size();
         if (size == 0) return null;
 
@@ -447,17 +469,48 @@ public class KeyframeChannel <T> extends ValueList<Keyframe<T>>
         if (first == last || ticks < this.list.get(first).getTick())
         {
             this.lastSegmentLeft = first;
-            return new KeyframeSegment<>(this.list.get(first), this.list.get(first), first);
+            Keyframe<T> k = this.list.get(first);
+            KeyframeSegment<T> segment = out != null ? out : new KeyframeSegment<>();
+            if (out != null)
+            {
+                segment.timeOffset = 0F;
+                segment.a = k;
+                segment.b = k;
+                segment.nextStart = k;
+                segment.preA = k;
+                segment.postB = k;
+            }
+            else
+            {
+                segment.fill(k, k, first);
+            }
+            segment.setup(ticks);
+            return segment;
         }
         if (ticks >= this.list.get(last).getTick())
         {
             this.lastSegmentLeft = last;
-            return new KeyframeSegment<>(this.list.get(last), this.list.get(last), last);
+            Keyframe<T> k = this.list.get(last);
+            KeyframeSegment<T> segment = out != null ? out : new KeyframeSegment<>();
+            if (out != null)
+            {
+                segment.timeOffset = 0F;
+                segment.a = k;
+                segment.b = k;
+                segment.nextStart = k;
+                segment.preA = k;
+                segment.postB = k;
+            }
+            else
+            {
+                segment.fill(k, k, last);
+            }
+            segment.setup(ticks);
+            return segment;
         }
 
-        /* O(1) temporal locality fast path for sequential playback and smooth scrubbing:
-         * when ticks is strictly inside (tA, tB), floor(ticks) < tB is guaranteed, so the
-         * segment matches binary search identically without searching or re-scanning. */
+        /* O(1) temporal locality fast path for sequential playback, smooth scrubbing, and paused-on-keyframe:
+         * when ticks is in [tA, tB) with tA < tB, floor(ticks) < tB is guaranteed, matching binary search. */
         int hint = this.lastSegmentLeft;
         int left;
         int right;
@@ -466,13 +519,14 @@ public class KeyframeChannel <T> extends ValueList<Keyframe<T>>
         {
             Keyframe<T> hintA = this.list.get(hint);
 
-            if (ticks > hintA.getTick())
+            if (ticks >= hintA.getTick())
             {
                 int nextIdx = this.nextEnabledIndex(hint + 1);
 
                 if (nextIdx <= last && ticks < this.list.get(nextIdx).getTick())
                 {
-                    KeyframeSegment<T> segment = new KeyframeSegment<>(hintA, this.list.get(nextIdx), hint);
+                    KeyframeSegment<T> segment = out != null ? out : new KeyframeSegment<>();
+                    segment.fill(hintA, this.list.get(nextIdx), hint);
                     segment.setup(ticks);
                     return segment;
                 }
@@ -487,7 +541,8 @@ public class KeyframeChannel <T> extends ValueList<Keyframe<T>>
         left = this.previousEnabledIndex(right - 1);
         if (left < first) left = right;
         this.lastSegmentLeft = left;
-        KeyframeSegment<T> segment = new KeyframeSegment<>(this.list.get(left), this.list.get(right), left);
+        KeyframeSegment<T> segment = out != null ? out : new KeyframeSegment<>();
+        segment.fill(this.list.get(left), this.list.get(right), left);
         segment.setup(ticks);
         return segment;
     }

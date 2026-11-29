@@ -400,13 +400,14 @@ public abstract class BaseFilmController
         long invalidateEpoch = RenderFrame.getInvalidateEpoch();
 
         boolean noLiveActors = actors == null || actors.isEmpty();
-
-        if (pausedMode && noLiveActors && this.lastPausedValid
+        boolean pausedCacheHit = pausedMode && this.lastPausedValid
             && filmVersion == this.lastPausedFilmVersion
             && currentTick == this.lastPausedTick
             && invalidateEpoch == this.lastPausedInvalidateEpoch
             && replays.size() == this.lastPausedReplayCount
-            && this.entities.size() == this.lastPausedEntityCount)
+            && this.entities.size() == this.lastPausedEntityCount;
+
+        if (pausedCacheHit && noLiveActors)
         {
             for (int i = 0, size = replays.size(); i < size; i++)
             {
@@ -422,7 +423,7 @@ public abstract class BaseFilmController
             return;
         }
 
-        boolean allZeroDelta = pausedMode && noLiveActors;
+        boolean allZeroDelta = pausedMode;
 
         for (int i = 0; i < replays.size(); i++)
         {
@@ -431,6 +432,16 @@ public abstract class BaseFilmController
 
             if (entity == null || !this.canUpdate(i, replay, entity, UpdateMode.PROPERTIES))
             {
+                continue;
+            }
+
+            if (pausedCacheHit && (actors == null || !actors.containsKey(replay.getId())))
+            {
+                if (entity.getForm() != null)
+                {
+                    RenderFrame.setFilmTick(entity.getForm(), replay.getTick(currentTick));
+                }
+
                 continue;
             }
 

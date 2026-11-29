@@ -60,6 +60,15 @@ public class ModelBlockEntityRenderer implements BlockEntityRenderer<ModelBlockE
 
     public static void renderShadow(VertexConsumerProvider provider, MatrixStack matrices, float tickDelta, double x, double y, double z, float tx, float ty, float tz, float radius, float opacity)
     {
+        double distance = MinecraftClient.getInstance().getEntityRenderDispatcher().getSquaredDistanceToCamera(x, y, z);
+
+        opacity = (float) ((1D - distance / 256D) * opacity);
+
+        if (opacity <= 0.01F)
+        {
+            return;
+        }
+
         ClientWorld world = MinecraftClient.getInstance().world;
 
         if (entity == null || entity.getWorld() != world)
@@ -74,15 +83,6 @@ public class ModelBlockEntityRenderer implements BlockEntityRenderer<ModelBlockE
         entity.prevX = x;
         entity.prevY = y;
         entity.prevZ = z;
-
-        double distance = MinecraftClient.getInstance().getEntityRenderDispatcher().getSquaredDistanceToCamera(x, y, z);
-
-        opacity = (float) ((1D - distance / 256D) * opacity);
-
-        if (opacity <= 0.01F)
-        {
-            return;
-        }
 
         matrices.push();
         matrices.translate(tx, ty, tz);

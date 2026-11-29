@@ -123,6 +123,8 @@ public class FormTranslucentQueue
      */
     private static ShaderProgram cachedPassModeShader;
     private static GlUniform cachedPassModeUniform;
+    private static ShaderProgram lastPassModeShader;
+    private static int lastPassMode = PASS_SINGLE;
 
     private static GlUniform getPassModeUniform(ShaderProgram shader)
     {
@@ -138,6 +140,19 @@ public class FormTranslucentQueue
         }
 
         return cachedPassModeUniform;
+    }
+
+    public static void invalidatePassMode()
+    {
+        lastPassModeShader = null;
+    }
+
+    public static void resetPassModeIfNeeded(ShaderProgram shader)
+    {
+        if (shader != null && shader == lastPassModeShader && lastPassMode != PASS_SINGLE)
+        {
+            setPassMode(shader, PASS_SINGLE);
+        }
     }
 
     public static boolean needsSplit(ShaderProgram shader, StencilMap stencilMap, Texture texture, float alpha)
@@ -162,10 +177,17 @@ public class FormTranslucentQueue
 
     public static void setPassMode(ShaderProgram shader, int mode)
     {
+        if (shader == lastPassModeShader && mode == lastPassMode)
+        {
+            return;
+        }
+
         GlUniform uniform = getPassModeUniform(shader);
 
         if (uniform != null)
         {
+            lastPassModeShader = shader;
+            lastPassMode = mode;
             uniform.set(mode);
 
             if (ModelVAORenderer.isShaderBound(shader))
@@ -255,37 +277,96 @@ public class FormTranslucentQueue
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
 
-        for (DrawCommand command : commands)
+        ModelVAORenderer.beginWorldBatch();
+
+        ShaderProgram activeModelShader = null;
+        boolean statePrepared = false;
+        boolean lastDepthWrite = true;
+        boolean lastCull = true;
+
+        try
         {
-            prepareDraw();
+            for (int i = 0, c = commands.size(); i < c; i++)
+            {
+                DrawCommand command = commands.get(i);
+                ShaderProgram modelShader = command instanceof ModelVAOCommand ? ((ModelVAOCommand) command).shader.get() : null;
 
-            /* Solid geometry keeps depth writes for correct self-occlusion — the sort already
-             * ordered the commands between models. Flat single-quad forms don't write, so they
-             * can't occlude each other or anything drawn after this pass. */
-            RenderSystem.depthMask(command.depthWrite);
+                if (modelShader != activeModelShader)
+                {
+                    if (activeModelShader != null)
+                    {
+                        ModelVAORenderer.endPass();
+                    }
 
-            if (command.cull)
-            {
-                RenderSystem.enableCull();
-            }
-            else
-            {
-                RenderSystem.disableCull();
-            }
+                    activeModelShader = modelShader;
 
-            try
-            {
-                command.draw();
-            }
-            catch (Exception e)
-            {}
-            finally
-            {
-                command.release();
+                    if (activeModelShader != null)
+                    {
+                        ModelVAORenderer.beginPass(activeModelShader);
+                    }
+                }
+
+                if (!statePrepared || modelShader == null)
+                {
+                    prepareDraw();
+                    statePrepared = true;
+                    RenderSystem.depthMask(command.depthWrite);
+                    lastDepthWrite = command.depthWrite;
+
+                    if (command.cull)
+                    {
+                        RenderSystem.enableCull();
+                    }
+                    else
+                    {
+                        RenderSystem.disableCull();
+                    }
+
+                    lastCull = command.cull;
+                }
+                else
+                {
+                    if (command.depthWrite != lastDepthWrite)
+                    {
+                        RenderSystem.depthMask(command.depthWrite);
+                        lastDepthWrite = command.depthWrite;
+                    }
+
+                    if (command.cull != lastCull)
+                    {
+                        if (command.cull) RenderSystem.enableCull();
+                        else RenderSystem.disableCull();
+                        lastCull = command.cull;
+                    }
+                }
+
+                try
+                {
+                    command.draw();
+                }
+                catch (Exception e)
+                {}
+                finally
+                {
+                    command.release();
+
+                    if (modelShader == null)
+                    {
+                        statePrepared = false;
+                    }
+                }
             }
         }
+        finally
+        {
+            if (activeModelShader != null)
+            {
+                ModelVAORenderer.endPass();
+            }
 
-        commands.clear();
+            ModelVAORenderer.endWorldBatch();
+            commands.clear();
+        }
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
@@ -475,7 +556,12 @@ public class FormTranslucentQueue
 
             setPassMode(shader, this.passMode);
             ModelVAORenderer.render(shader, this.vao, this.modelView, this.normalMat, this.r, this.g, this.b, this.a, this.light, this.overlay);
-            setPassMode(shader, PASS_SINGLE);
+
+            if (!ModelVAORenderer.isInPass(shader))
+            {
+                setPassMode(shader, PASS_SINGLE);
+            }
+
             this.unbindOverlay(previousOverlay);
         }
     }

@@ -785,6 +785,10 @@ public class Gizmo
     private final Matrix4f tempGizmoMvp = new Matrix4f();
     private final Vector4f tempGizmoClip = new Vector4f();
     private final int[] tempGizmoViewport = new int[4];
+    private final Matrix4f tempGuideMvp = new Matrix4f();
+    private final Matrix4f tempGuideProjection = new Matrix4f();
+    private final Matrix4f tempGuideModelView = new Matrix4f();
+    private static final Matrix4f IDENTITY_MATRIX = new Matrix4f();
 
     /** {@link #drawGizmo} through an {@link AntialiasedLayer} scoped to the gizmo's tight screen bounds. */
     private void drawSmoothGizmo(MatrixStack stack)
@@ -798,7 +802,7 @@ public class Gizmo
 
         try
         {
-            this.drawGizmo(stack);
+            this.drawGizmo(stack, knownViewport);
         }
         finally
         {
@@ -870,7 +874,7 @@ public class Gizmo
         return AntialiasedLayer.begin(x0, y0, x1 - x0, y1 - y0, vp[0], vp[1], vp[2], vp[3]);
     }
 
-    private void drawGizmo(MatrixStack stack)
+    private void drawGizmo(MatrixStack stack, int[] knownViewport)
     {
         this.applyBakedRotation(stack);
 
@@ -892,7 +896,7 @@ public class Gizmo
         }
 
         stack.pop();
-        this.drawInfiniteLine(stack);
+        this.drawInfiniteLine(stack, knownViewport);
     }
 
     /**
@@ -904,8 +908,9 @@ public class Gizmo
      * every handle pixel to the far plane (via {@code depthRange(1,1)}), so the
      * model's own depth can't occlude the gizmo; the real pass then draws the
      * handles against that clean slate with an ordinary depth test, sorting them
-     * among themselves. The translucent sweep pie stays on top of everything and
-     * writes no depth, so it can't punch holes in the handles.
+     * among themselves. Inside {@link AntialiasedLayer}, depth was already cleared
+     * to 1.0, so the depth-reset pass is skipped. The translucent sweep pie stays on
+     * top of everything and writes no depth, so it can't punch holes in the handles.
      */
     private void drawOccludedGizmo(MatrixStack stack)
     {
@@ -914,13 +919,17 @@ public class Gizmo
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
 
-        GL11.glDepthRange(1D, 1D);
-        RenderSystem.depthFunc(GL11.GL_ALWAYS);
-        RenderSystem.colorMask(false, false, false, false);
-        this.drawAxes(stack);
+        if (!AntialiasedLayer.isActive())
+        {
+            GL11.glDepthRange(1D, 1D);
+            RenderSystem.depthFunc(GL11.GL_ALWAYS);
+            RenderSystem.colorMask(false, false, false, false);
+            this.drawAxes(stack);
 
-        GL11.glDepthRange(0D, 1D);
-        RenderSystem.colorMask(true, true, true, true);
+            GL11.glDepthRange(0D, 1D);
+            RenderSystem.colorMask(true, true, true, true);
+        }
+
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
 
         /* The gizmo opacity rides on the shader colour's alpha, which the
@@ -949,7 +958,7 @@ public class Gizmo
 
     /** The constraint guide: a world-space line along the dragged axis, drawn by the
      *  scene camera (see {@link #drawGizmo}) and outside the gizmo's distance scale. */
-    private void drawInfiniteLine(MatrixStack stack)
+    private void drawInfiniteLine(MatrixStack stack, int[] knownViewport)
     {
         /* While editing, the gesture owns the constraint; a hovered handle
          * must not add an axis to an unconstrained operation such as uniform scale. */
@@ -967,10 +976,15 @@ public class Gizmo
 
         /* A thin line on screen, the same width at any distance, instead of a long bar that is
          * thick near the eye: each axis is projected and drawn flat in device coordinates. */
-        Matrix4f mvp = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(stack.peek().getPositionMatrix());
-        int[] viewport = new int[4];
+        Matrix4f mvp = this.tempGuideMvp.set(RenderSystem.getProjectionMatrix()).mul(stack.peek().getPositionMatrix());
+        int[] viewport = knownViewport;
 
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        if (viewport == null)
+        {
+            viewport = this.tempGizmoViewport;
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        }
+
         stack.pop();
 
         BufferBuilder builder = Tessellator.getInstance().getBuffer();
@@ -991,13 +1005,13 @@ public class Gizmo
             guideLine(builder, mvp, viewport, 0F, 0F, 1F, Colors.BLUE);
         }
 
-        Matrix4f projection = new Matrix4f(RenderSystem.getProjectionMatrix());
+        this.tempGuideProjection.set(RenderSystem.getProjectionMatrix());
         VertexSorter sorter = RenderSystem.getVertexSorting();
-        Matrix4f modelView = new Matrix4f(RenderSystem.getModelViewMatrix());
+        this.tempGuideModelView.set(RenderSystem.getModelViewMatrix());
         MatrixStack global = RenderSystem.getModelViewStack();
-        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean cull = knownViewport == null && GL11.glIsEnabled(GL11.GL_CULL_FACE);
 
-        RenderSystem.setProjectionMatrix(new Matrix4f(), VertexSorter.BY_Z);
+        RenderSystem.setProjectionMatrix(IDENTITY_MATRIX, VertexSorter.BY_Z);
         global.push();
         global.loadIdentity();
         RenderSystem.applyModelViewMatrix();
@@ -1015,10 +1029,10 @@ public class Gizmo
 
         global.pop();
         global.push();
-        global.peek().getPositionMatrix().set(modelView);
+        global.peek().getPositionMatrix().set(this.tempGuideModelView);
         RenderSystem.applyModelViewMatrix();
         global.pop();
-        RenderSystem.setProjectionMatrix(projection, sorter);
+        RenderSystem.setProjectionMatrix(this.tempGuideProjection, sorter);
     }
 
     /** Width of the constraint guide, in screen pixels, and how solid it is. */

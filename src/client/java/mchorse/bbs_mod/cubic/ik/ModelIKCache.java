@@ -10,6 +10,7 @@ import mchorse.bbs_mod.settings.values.base.BaseValue;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -37,13 +38,16 @@ final class ModelIKCache
     {
     }
 
-    /* One-slot per-frame memo: the walk is cheap once, but it used to run 2-4 times per form
-     * per frame (render's IK, the matrix collection's IK, the debug overlay). Same frame, same
-     * form, same model - same topology; a config edit lands next frame via the epoch. */
-    private static IModel lastModel;
-    private static ModelForm lastForm;
-    private static long lastEpoch;
-    private static Compiled lastCompiled;
+    /* Per-form per-frame memo: eliminates multi-actor thrashing when 10+ actors evaluate IK
+     * in the same frame (render pass, matrix collection, debug overlay). Cleared when capped. */
+    private static final IdentityHashMap<ModelForm, CacheEntry> CACHE = new IdentityHashMap<>(64);
+
+    private static final class CacheEntry
+    {
+        IModel model;
+        long epoch;
+        Compiled compiled;
+    }
 
     public static Compiled compile(IModel model, ModelForm form)
     {
@@ -52,17 +56,35 @@ final class ModelIKCache
             return null;
         }
 
-        if (RenderFrame.isEnabled() && lastModel == model && lastForm == form && lastEpoch == RenderFrame.getEpoch())
+        if (!RenderFrame.isEnabled())
         {
-            return lastCompiled;
+            return compileFresh(model, form);
+        }
+
+        long epoch = RenderFrame.getEpoch();
+        CacheEntry entry = CACHE.get(form);
+
+        if (entry != null && entry.model == model && entry.epoch == epoch)
+        {
+            return entry.compiled;
         }
 
         Compiled compiled = compileFresh(model, form);
 
-        lastModel = model;
-        lastForm = form;
-        lastEpoch = RenderFrame.getEpoch();
-        lastCompiled = compiled;
+        if (entry == null)
+        {
+            if (CACHE.size() >= 512)
+            {
+                CACHE.clear();
+            }
+
+            entry = new CacheEntry();
+            CACHE.put(form, entry);
+        }
+
+        entry.model = model;
+        entry.epoch = epoch;
+        entry.compiled = compiled;
 
         return compiled;
     }

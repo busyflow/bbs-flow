@@ -57,6 +57,8 @@ public class ReplayKeyframes extends ValueGroup
      * at, which is what keeps a hotbar cell from having two owners.
      */
     public static final int HOTBAR_SIZE = 9;
+    private static final EntityState[] ENTITY_STATES = EntityState.values();
+    private final Vector2d tempPrev = new Vector2d();
 
     public static final List<String> CURATED_CHANNELS = buildCuratedChannels();
 
@@ -583,111 +585,185 @@ public class ReplayKeyframes extends ValueGroup
 
         if (position)
         {
-            entity.setVelocity(this.vX.interpolate(tick).floatValue(), this.vY.interpolate(tick).floatValue(), this.vZ.interpolate(tick).floatValue());
-            entity.setFallDistance(this.fall.interpolate(tick).floatValue());
+            entity.setVelocity(
+                (float) interpolateDouble(this.vX, tick),
+                (float) interpolateDouble(this.vY, tick),
+                (float) interpolateDouble(this.vZ, tick)
+            );
+            entity.setFallDistance((float) interpolateDouble(this.fall, tick));
 
-            KeyframeSegment<Double> x = this.x.findSegment(tick);
-            Vector2d xx = this.getPrev(x, this.x.interpolate(tick - 1), tick);
-            KeyframeSegment<Double> y = this.y.findSegment(tick);
-            Vector2d yy = this.getPrev(y, this.y.interpolate(tick - 1), tick);
-            KeyframeSegment<Double> z = this.z.findSegment(tick);
-            Vector2d zz = this.getPrev(z, this.z.interpolate(tick - 1), tick);
+            double cx, px, cy, py, cz, pz;
 
-            entity.setPosition(xx.x, yy.x, zz.x);
-            entity.setPrevX(xx.y);
-            entity.setPrevY(yy.y);
-            entity.setPrevZ(zz.y);
+            if (this.x.isEmpty())
+            {
+                cx = 0D;
+                px = 0D;
+            }
+            else
+            {
+                this.getPrevInto(this.x.findSegment(tick), interpolateDouble(this.x, tick - 1), tick, this.tempPrev);
+                cx = this.tempPrev.x;
+                px = this.tempPrev.y;
+            }
+
+            if (this.y.isEmpty())
+            {
+                cy = 0D;
+                py = 0D;
+            }
+            else
+            {
+                this.getPrevInto(this.y.findSegment(tick), interpolateDouble(this.y, tick - 1), tick, this.tempPrev);
+                cy = this.tempPrev.x;
+                py = this.tempPrev.y;
+            }
+
+            if (this.z.isEmpty())
+            {
+                cz = 0D;
+                pz = 0D;
+            }
+            else
+            {
+                this.getPrevInto(this.z.findSegment(tick), interpolateDouble(this.z, tick - 1), tick, this.tempPrev);
+                cz = this.tempPrev.x;
+                pz = this.tempPrev.y;
+            }
+
+            entity.setPosition(cx, cy, cz);
+            entity.setPrevX(px);
+            entity.setPrevY(py);
+            entity.setPrevZ(pz);
         }
 
         if (rotation)
         {
-            KeyframeSegment<Double> yaw = this.yaw.findSegment(tick);
-            Vector2d yyaw = this.getPrev(yaw, this.yaw.interpolate(tick - 1), tick);
-            KeyframeSegment<Double> pitch = this.pitch.findSegment(tick);
-            Vector2d ppitch = this.getPrev(pitch, this.pitch.interpolate(tick - 1), tick);
-            KeyframeSegment<Double> headYaw = this.headYaw.findSegment(tick);
-            Vector2d hheadYaw = this.getPrev(headYaw, this.headYaw.interpolate(tick - 1), tick);
-            KeyframeSegment<Double> bodyYaw = this.bodyYaw.findSegment(tick);
-            Vector2d bbodyYaw = this.getPrev(bodyYaw, this.bodyYaw.interpolate(tick - 1), tick);
+            float cyaw, pyaw, cpitch, ppitch, chead, phead, cbody, pbody;
 
-            entity.setYaw((float) yyaw.x);
-            entity.setPitch((float) ppitch.x);
-            entity.setHeadYaw((float) hheadYaw.x);
-            entity.setBodyYaw((float) bbodyYaw.x);
+            if (this.yaw.isEmpty()) { cyaw = 0F; pyaw = 0F; }
+            else
+            {
+                this.getPrevInto(this.yaw.findSegment(tick), interpolateDouble(this.yaw, tick - 1), tick, this.tempPrev);
+                cyaw = (float) this.tempPrev.x;
+                pyaw = (float) this.tempPrev.y;
+            }
 
-            entity.setPrevYaw((float) yyaw.y);
-            entity.setPrevPitch((float) ppitch.y);
-            entity.setPrevHeadYaw((float) hheadYaw.y);
-            entity.setPrevBodyYaw((float) bbodyYaw.y);
+            if (this.pitch.isEmpty()) { cpitch = 0F; ppitch = 0F; }
+            else
+            {
+                this.getPrevInto(this.pitch.findSegment(tick), interpolateDouble(this.pitch, tick - 1), tick, this.tempPrev);
+                cpitch = (float) this.tempPrev.x;
+                ppitch = (float) this.tempPrev.y;
+            }
+
+            if (this.headYaw.isEmpty()) { chead = 0F; phead = 0F; }
+            else
+            {
+                this.getPrevInto(this.headYaw.findSegment(tick), interpolateDouble(this.headYaw, tick - 1), tick, this.tempPrev);
+                chead = (float) this.tempPrev.x;
+                phead = (float) this.tempPrev.y;
+            }
+
+            if (this.bodyYaw.isEmpty()) { cbody = 0F; pbody = 0F; }
+            else
+            {
+                this.getPrevInto(this.bodyYaw.findSegment(tick), interpolateDouble(this.bodyYaw, tick - 1), tick, this.tempPrev);
+                cbody = (float) this.tempPrev.x;
+                pbody = (float) this.tempPrev.y;
+            }
+
+            entity.setYaw(cyaw);
+            entity.setPitch(cpitch);
+            entity.setHeadYaw(chead);
+            entity.setBodyYaw(cbody);
+
+            entity.setPrevYaw(pyaw);
+            entity.setPrevPitch(ppitch);
+            entity.setPrevHeadYaw(phead);
+            entity.setPrevBodyYaw(pbody);
         }
         else if (head)
         {
-            KeyframeSegment<Double> bodyYaw = this.bodyYaw.findSegment(tick);
-            Vector2d bbodyYaw = this.getPrev(bodyYaw, this.bodyYaw.interpolate(tick - 1), tick);
-
-            entity.setBodyYaw((float) bbodyYaw.x);
-            entity.setPrevBodyYaw((float) bbodyYaw.y);
+            if (this.bodyYaw.isEmpty())
+            {
+                entity.setBodyYaw(0F);
+                entity.setPrevBodyYaw(0F);
+            }
+            else
+            {
+                this.getPrevInto(this.bodyYaw.findSegment(tick), interpolateDouble(this.bodyYaw, tick - 1), tick, this.tempPrev);
+                entity.setBodyYaw((float) this.tempPrev.x);
+                entity.setPrevBodyYaw((float) this.tempPrev.y);
+            }
         }
 
         /* Motion and fall distance */
-        for (EntityState state : EntityState.values())
+        for (int i = 0; i < ENTITY_STATES.length; i++)
         {
-            state.set(entity, EntityState.isOn(this.state(state).interpolate(tick)));
+            EntityState state = ENTITY_STATES[i];
+            KeyframeChannel<Double> stateChannel = this.states.get(state);
+
+            state.set(entity, stateChannel != null && !stateChannel.isEmpty() && EntityState.isOn(stateChannel.interpolate(tick)));
         }
 
-        entity.setHurtTimer(this.damage.interpolate(tick).intValue());
-        entity.setLeaningPitch(this.leaning.interpolate(tick).floatValue());
-        entity.setRoll(this.roll.interpolate(tick).intValue());
+        entity.setHurtTimer((int) interpolateDouble(this.damage, tick));
+        entity.setLeaningPitch((float) interpolateDouble(this.leaning, tick));
+        entity.setRoll((int) interpolateDouble(this.roll, tick));
 
         float[] sticks = entity.getExtraVariables();
 
         if (leftStick)
         {
-            sticks[0] = this.stickLeftX.interpolate(tick).floatValue();
-            sticks[1] = this.stickLeftY.interpolate(tick).floatValue();
+            sticks[0] = (float) interpolateDouble(this.stickLeftX, tick);
+            sticks[1] = (float) interpolateDouble(this.stickLeftY, tick);
         }
 
         if (rightStick)
         {
-            sticks[2] = this.stickRightX.interpolate(tick).floatValue();
-            sticks[3] = this.stickRightY.interpolate(tick).floatValue();
+            sticks[2] = (float) interpolateDouble(this.stickRightX, tick);
+            sticks[3] = (float) interpolateDouble(this.stickRightY, tick);
         }
 
         if (triggers)
         {
-            sticks[4] = this.triggerLeft.interpolate(tick).floatValue();
-            sticks[5] = this.triggerRight.interpolate(tick).floatValue();
+            sticks[4] = (float) interpolateDouble(this.triggerLeft, tick);
+            sticks[5] = (float) interpolateDouble(this.triggerRight, tick);
         }
 
         if (extra1)
         {
-            sticks[6] = this.extra1X.interpolate(tick).floatValue();
-            sticks[7] = this.extra1Y.interpolate(tick).floatValue();
+            sticks[6] = (float) interpolateDouble(this.extra1X, tick);
+            sticks[7] = (float) interpolateDouble(this.extra1Y, tick);
         }
 
         if (extra2)
         {
-            sticks[8] = this.extra2X.interpolate(tick).floatValue();
-            sticks[9] = this.extra2Y.interpolate(tick).floatValue();
+            sticks[8] = (float) interpolateDouble(this.extra2X, tick);
+            sticks[9] = (float) interpolateDouble(this.extra2Y, tick);
         }
 
         this.applyEquipment(tick, entity);
     }
 
+    private static double interpolateDouble(KeyframeChannel<Double> channel, float tick)
+    {
+        return channel.isEmpty() ? 0D : channel.interpolate(tick);
+    }
+
     /**
      * Force teleportation for the previous keyframe being constant
      */
-    private Vector2d getPrev(KeyframeSegment<Double> frame, double prev, float tick)
+    private void getPrevInto(KeyframeSegment<Double> frame, double prev, float tick, Vector2d out)
     {
         if (frame == null)
         {
-            return new Vector2d(prev, prev);
+            out.set(prev, prev);
+            return;
         }
 
         IInterp interp = frame.a.getInterpolation().getInterp();
         Double interpolated = frame.createInterpolated();
 
-        /*  */
         if (interp == Interpolations.CONST || interp == Interpolations.STEP)
         {
             if (interpolated != null)
@@ -695,7 +771,8 @@ public class ReplayKeyframes extends ValueGroup
                 prev = interpolated;
             }
 
-            return new Vector2d(prev, prev);
+            out.set(prev, prev);
+            return;
         }
 
         if (frame.preA != frame.a && frame.a.getTick() == tick - frame.timeOffset && (frame.preA.getInterpolation().getInterp() == Interpolations.CONST || frame.preA.getInterpolation().getInterp() == Interpolations.STEP))
@@ -705,9 +782,10 @@ public class ReplayKeyframes extends ValueGroup
                 prev = interpolated;
             }
 
-            return new Vector2d(prev, prev);
+            out.set(prev, prev);
+            return;
         }
 
-        return new Vector2d(interpolated == null ? prev : interpolated, prev);
+        out.set(interpolated == null ? prev : interpolated, prev);
     }
 }

@@ -134,6 +134,18 @@ public class UIElement implements IUIElement, IUndoElement
     private boolean treeListeners = this instanceof IUITreeEventListener;
 
     /**
+     * Whether this element or anything under it is a {@link mchorse.bbs_mod.ui.forms.UIFormPalette}
+     * (rides up ancestors on attach; self-heals to {@code false} when a check finds none).
+     */
+    private boolean hasFormPalettes = this instanceof mchorse.bbs_mod.ui.forms.UIFormPalette;
+
+    /**
+     * Whether this element or anything under it has a non-empty {@link #undoId}.
+     * Lets undo collection/application prune subtrees that hold no undo state.
+     */
+    private boolean hasUndoElements;
+
+    /**
      * Whether this element is enabled (can handle any input) 
      */
     protected boolean enabled = true;
@@ -283,6 +295,118 @@ public class UIElement implements IUIElement, IUndoElement
         return list;
     }
 
+    public boolean hasChild(Class<?> clazz)
+    {
+        for (int i = 0, c = this.children.size(); i < c; i++)
+        {
+            IUIElement element = this.children.get(i);
+
+            if (clazz.isAssignableFrom(element.getClass()))
+            {
+                return true;
+            }
+
+            if (element instanceof UIElement && ((UIElement) element).hasChild(clazz))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Zero-allocation check for whether any {@link mchorse.bbs_mod.ui.forms.UIFormPalette} is
+     * attached under this element. Self-heals the {@link #hasFormPalettes} flag when none exist.
+     */
+    public boolean hasFormPalette()
+    {
+        if (!this.hasFormPalettes)
+        {
+            return false;
+        }
+
+        for (int i = 0, c = this.children.size(); i < c; i++)
+        {
+            IUIElement element = this.children.get(i);
+
+            if (element instanceof mchorse.bbs_mod.ui.forms.UIFormPalette)
+            {
+                return true;
+            }
+
+            if (element instanceof UIElement && ((UIElement) element).hasFormPalette())
+            {
+                return true;
+            }
+        }
+
+        if (!(this instanceof mchorse.bbs_mod.ui.forms.UIFormPalette))
+        {
+            this.hasFormPalettes = false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Zero-allocation check for whether any attached {@link mchorse.bbs_mod.ui.forms.UIFormPalette}
+     * completely occludes the given viewport. Self-heals {@link #hasFormPalettes} when none exist.
+     */
+    public boolean hasFullScreenOpaqueFormPalette(Area viewport)
+    {
+        if (!this.hasFormPalettes)
+        {
+            return false;
+        }
+
+        boolean foundAny = this instanceof mchorse.bbs_mod.ui.forms.UIFormPalette;
+
+        if (foundAny)
+        {
+            mchorse.bbs_mod.ui.forms.UIFormPalette palette = (mchorse.bbs_mod.ui.forms.UIFormPalette) this;
+
+            if (palette.isFullScreenOpaque()
+                && palette.area.x <= viewport.x
+                && palette.area.y <= viewport.y
+                && palette.area.ex() >= viewport.ex()
+                && palette.area.ey() >= viewport.ey() - 24)
+            {
+                return true;
+            }
+        }
+
+        for (int i = this.children.size() - 1; i >= 0; i--)
+        {
+            IUIElement element = this.children.get(i);
+
+            if (element instanceof UIElement)
+            {
+                UIElement child = (UIElement) element;
+
+                if (child.hasFormPalettes)
+                {
+                    if (child.hasFullScreenOpaqueFormPalette(viewport))
+                    {
+                        return true;
+                    }
+
+                    if (child.hasFormPalettes)
+                    {
+                        foundAny = true;
+                    }
+                }
+            }
+        }
+
+        if (!foundAny)
+        {
+            this.hasFormPalettes = false;
+        }
+
+        return false;
+    }
+
     public <T> void visitChildren(Class<T> clazz, boolean includeItself, Consumer<T> consumer)
     {
         if (consumer == null)
@@ -385,6 +509,22 @@ public class UIElement implements IUIElement, IUndoElement
                 for (UIElement ancestor = this; ancestor != null && !ancestor.treeListeners; ancestor = ancestor.parent)
                 {
                     ancestor.treeListeners = true;
+                }
+            }
+
+            if (child.hasFormPalettes)
+            {
+                for (UIElement ancestor = this; ancestor != null && !ancestor.hasFormPalettes; ancestor = ancestor.parent)
+                {
+                    ancestor.hasFormPalettes = true;
+                }
+            }
+
+            if (child.hasUndoElements)
+            {
+                for (UIElement ancestor = this; ancestor != null && !ancestor.hasUndoElements; ancestor = ancestor.parent)
+                {
+                    ancestor.hasUndoElements = true;
                 }
             }
 
@@ -1621,7 +1761,15 @@ public class UIElement implements IUIElement, IUndoElement
 
     public void setUndoId(String undoId)
     {
-        this.undoId = undoId;
+        this.undoId = undoId == null ? "" : undoId;
+
+        if (!this.undoId.isEmpty())
+        {
+            for (UIElement ancestor = this; ancestor != null && !ancestor.hasUndoElements; ancestor = ancestor.parent)
+            {
+                ancestor.hasUndoElements = true;
+            }
+        }
     }
 
     @Override
@@ -1630,15 +1778,40 @@ public class UIElement implements IUIElement, IUndoElement
 
     public void applyAllUndoData(MapType data)
     {
-        this.visitChildren(IUndoElement.class, true, (child) ->
+        if (!this.hasUndoElements)
         {
-            String id = child.getUndoId();
+            return;
+        }
 
-            if (!id.isEmpty() && data.has(id))
+        if (!this.undoId.isEmpty() && data.has(this.undoId))
+        {
+            this.applyUndoData(data.getMap(this.undoId));
+        }
+
+        for (int i = 0, c = this.children.size(); i < c; i++)
+        {
+            IUIElement element = this.children.get(i);
+
+            if (element instanceof UIElement)
             {
-                child.applyUndoData(data.getMap(id));
+                UIElement child = (UIElement) element;
+
+                if (child.hasUndoElements)
+                {
+                    child.applyAllUndoData(data);
+                }
             }
-        });
+            else if (element instanceof IUndoElement)
+            {
+                IUndoElement undoEl = (IUndoElement) element;
+                String id = undoEl.getUndoId();
+
+                if (!id.isEmpty() && data.has(id))
+                {
+                    undoEl.applyUndoData(data.getMap(id));
+                }
+            }
+        }
     }
 
     @Override
@@ -1649,19 +1822,52 @@ public class UIElement implements IUIElement, IUndoElement
     {
         MapType uiData = new MapType();
 
-        this.visitChildren(IUndoElement.class, true, (child) ->
-        {
-            String id = child.getUndoId();
-
-            if (!id.isEmpty())
-            {
-                MapType data = new MapType();
-
-                child.collectUndoData(data);
-                uiData.put(id, data);
-            }
-        });
+        this.collectAllUndoDataInto(uiData);
 
         return uiData;
+    }
+
+    private void collectAllUndoDataInto(MapType uiData)
+    {
+        if (!this.hasUndoElements)
+        {
+            return;
+        }
+
+        if (!this.undoId.isEmpty())
+        {
+            MapType data = new MapType();
+
+            this.collectUndoData(data);
+            uiData.put(this.undoId, data);
+        }
+
+        for (int i = 0, c = this.children.size(); i < c; i++)
+        {
+            IUIElement element = this.children.get(i);
+
+            if (element instanceof UIElement)
+            {
+                UIElement child = (UIElement) element;
+
+                if (child.hasUndoElements)
+                {
+                    child.collectAllUndoDataInto(uiData);
+                }
+            }
+            else if (element instanceof IUndoElement)
+            {
+                IUndoElement undoEl = (IUndoElement) element;
+                String id = undoEl.getUndoId();
+
+                if (!id.isEmpty())
+                {
+                    MapType data = new MapType();
+
+                    undoEl.collectUndoData(data);
+                    uiData.put(id, data);
+                }
+            }
+        }
     }
 }

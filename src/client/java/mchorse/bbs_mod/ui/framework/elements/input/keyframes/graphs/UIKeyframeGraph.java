@@ -503,14 +503,13 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
         double unit = raw / magnitude;
         double step = (unit > 5 ? 10 : unit > 2 ? 5 : unit > 1 ? 2 : 1) * magnitude;
         double first = Math.ceil(this.yAxis.getMinValue() / step) * step;
+        /* Pass 1: all horizontal + vertical grid lines in one SOLID batch. */
         for (int i = 0; i < 100; i++)
         {
             double value = first + step * i;
             if (value > this.yAxis.getMaxValue()) break;
             int y = this.toGraphY(value);
             context.batcher.box(this.plotArea.x, y, this.plotArea.ex(), y + 1, Colors.setA(Colors.WHITE, value == 0D ? 0.3F : 0.1F));
-            String label = String.format(java.util.Locale.ROOT, "%.6g", value);
-            context.batcher.text(label, this.plotArea.x + 4, y + 3, Colors.setA(Colors.WHITE, 0.6F));
         }
         int stepX = this.keyframes.getXAxis().getMult();
         double firstTick = Math.ceil(this.keyframes.fromGraphX(this.plotArea.x) / stepX) * stepX;
@@ -519,6 +518,16 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
             int x = this.keyframes.toGraphX(firstTick + stepX * i);
             if (x >= this.plotArea.ex()) break;
             context.batcher.box(x, this.plotArea.y, x + 1, this.plotArea.ey(), Colors.setA(Colors.WHITE, 0.1F));
+        }
+        /* Pass 2: all Y-axis labels in one NATIVE_TEXT batch. */
+        int labelColor = Colors.setA(Colors.WHITE, 0.6F);
+        for (int i = 0; i < 100; i++)
+        {
+            double value = first + step * i;
+            if (value > this.yAxis.getMaxValue()) break;
+            int y = this.toGraphY(value);
+            String label = String.format(java.util.Locale.ROOT, "%.6g", value);
+            context.batcher.text(label, this.plotArea.x + 4, y + 3, labelColor);
         }
     }
 
@@ -728,35 +737,51 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
 
     protected void renderGraphPointShapes(UIContext context, BufferBuilder builder, Matrix4f matrix, UIKeyframeSheet sheet, List keyframes, Pair<Keyframe, KeyframeType> hit)
     {
+        Area grabbing = this.keyframes.isSelecting() ? this.keyframes.getGrabbingArea(context) : null;
+        int minVisibleX = this.plotArea.x - 20;
+        int maxVisibleX = this.plotArea.ex() + 20;
+        int count = keyframes.size();
+
         /* Draw keyframe handles (outer) */
         int forcedIndex = 0;
-        for (int i = 0; i < keyframes.size(); i++)
+        for (int i = 0; i < count; i++)
         {
             Keyframe frame = (Keyframe) keyframes.get(i);
             float tick = frame.getTick();
             int x1 = this.keyframes.toGraphX(tick);
             int x2 = this.keyframes.toGraphX(tick + frame.getDuration());
-            int y = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()));
 
-            /* Render custom duration markers */
+            boolean hasRight = this.rightHandleAt(sheet, keyframes, i, frame);
+            boolean hasLeft = this.leftHandleAt(sheet, keyframes, i, frame);
+
             if (x1 != x2)
             {
-                int y1 = y - 8 + (forcedIndex % 2 == 1 ? -4 : 0);
-                int color = sheet.selection.has(i) ? Colors.WHITE :  Colors.setA(Colors.mulRGB(sheet.color, 0.9F), 0.75F);
+                if (Math.max(x1, x2) >= minVisibleX && Math.min(x1, x2) <= maxVisibleX)
+                {
+                    int y = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()));
+                    int y1 = y - 8 + (forcedIndex % 2 == 1 ? -4 : 0);
+                    int color = sheet.selection.has(i) ? Colors.WHITE : Colors.setA(Colors.mulRGB(sheet.color, 0.9F), 0.75F);
 
-                context.batcher.fillRect(builder, matrix, x1, y1 - 2, 1, 5, color, color, color, color);
-                context.batcher.fillRect(builder, matrix, x2, y1 - 2, 1, 5, color, color, color, color);
-                context.batcher.fillRect(builder, matrix, x1 + 1, y1, x2 - x1, 1, color, color, color, color);
+                    context.batcher.fillRect(builder, matrix, x1, y1 - 2, 1, 5, color, color, color, color);
+                    context.batcher.fillRect(builder, matrix, x2, y1 - 2, 1, 5, color, color, color, color);
+                    context.batcher.fillRect(builder, matrix, x1 + 1, y1, x2 - x1, 1, color, color, color, color);
+                }
 
                 forcedIndex += 1;
             }
 
+            if ((x1 < minVisibleX || x1 > maxVisibleX) && !hasRight && !hasLeft)
+            {
+                continue;
+            }
+
+            int y = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()));
             boolean isPointHover = hit != null && hit.a == frame && hit.b == KeyframeType.REGULAR;
             boolean toRemove = this.keyframes.isRemovingKeyframe() && isPointHover;
 
-            if (this.keyframes.isSelecting())
+            if (grabbing != null)
             {
-                isPointHover = isPointHover || this.keyframes.getGrabbingArea(context).isInside(x1, y);
+                isPointHover = isPointHover || grabbing.isInside(x1, y);
             }
 
             int kc = UIKeyframeDopeSheet.keyframeColor(frame, sheet);
@@ -769,9 +794,12 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
 
             int offset = toRemove ? 4 : 3;
 
-            UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, x1, y, offset, c);
+            if (x1 >= minVisibleX && x1 <= maxVisibleX)
+            {
+                UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, x1, y, offset, c);
+            }
 
-            if (this.rightHandle(sheet, frame))
+            if (hasRight)
             {
                 int rx = this.keyframes.toGraphX(frame.getTick() + frame.rx);
                 int ry = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()) + frame.ry);
@@ -779,7 +807,7 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
                 UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, rx, ry, 3, c);
             }
 
-            if (this.leftHandle(sheet, frame))
+            if (hasLeft)
             {
                 int lx = this.keyframes.toGraphX(frame.getTick() - frame.lx);
                 int ly = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()) + frame.ly);
@@ -789,36 +817,64 @@ public class UIKeyframeGraph implements IUIKeyframeGraph
         }
 
         /* Render keyframe handles (inner) */
-        for (int j = 0; j < keyframes.size(); j++)
+        for (int j = 0; j < count; j++)
         {
             Keyframe frame = (Keyframe) keyframes.get(j);
-            int y = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()));
-
-            int c = sheet.selection.has(j) ? Colors.ACTIVE : 0;
             int mx = this.keyframes.toGraphX(frame.getTick());
-            int mc = UIKeyframeDopeSheet.keyframeCoreColor(frame, sheet, sheet.selection.has(j));
-            IKeyframeShapeRenderer shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, mx, y, 2, mc);
+            boolean hasRight = this.rightHandleAt(sheet, keyframes, j, frame);
+            boolean hasLeft = this.leftHandleAt(sheet, keyframes, j, frame);
 
-            shapeResult.renderKeyframeBackground(context, builder, matrix, mx, y, 2, mc);
+            if ((mx < minVisibleX || mx > maxVisibleX) && !hasRight && !hasLeft)
+            {
+                continue;
+            }
 
-            if (this.rightHandle(sheet, frame))
+            int y = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()));
+            boolean selected = sheet.selection.has(j);
+            int c = selected ? Colors.ACTIVE : 0;
+            int mc = UIKeyframeDopeSheet.keyframeCoreColor(frame, sheet, selected);
+
+            if (mx >= minVisibleX && mx <= maxVisibleX)
+            {
+                IKeyframeShapeRenderer shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, mx, y, 2, mc);
+                shapeResult.renderKeyframeBackground(context, builder, matrix, mx, y, 2, mc);
+            }
+
+            if (hasRight)
             {
                 int rx = this.keyframes.toGraphX(frame.getTick() + frame.rx);
                 int ry = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()) + frame.ry);
 
-                shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, rx, ry, 2, c | Colors.A100);
+                IKeyframeShapeRenderer shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, rx, ry, 2, c | Colors.A100);
                 shapeResult.renderKeyframeBackground(context, builder, matrix, rx, ry, 2, c | Colors.A100);
             }
 
-            if (this.leftHandle(sheet, frame))
+            if (hasLeft)
             {
                 int lx = this.keyframes.toGraphX(frame.getTick() - frame.lx);
                 int ly = this.toGraphY(sheet.channel.getFactory().getY(frame.getValue()) + frame.ly);
 
-                shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, lx, ly, 2, c | Colors.A100);
+                IKeyframeShapeRenderer shapeResult = UIKeyframeDopeSheet.renderShape(frame, context, builder, matrix, lx, ly, 2, c | Colors.A100);
                 shapeResult.renderKeyframeBackground(context, builder, matrix, lx, ly, 2, c | Colors.A100);
             }
         }
+    }
+
+    private boolean rightHandleAt(UIKeyframeSheet sheet, List keyframes, int index, Keyframe frame)
+    {
+        return frame.getInterpolation().has(Interpolations.BEZIER) && index + 1 < keyframes.size();
+    }
+
+    private boolean leftHandleAt(UIKeyframeSheet sheet, List keyframes, int index, Keyframe frame)
+    {
+        if (index <= 0)
+        {
+            return false;
+        }
+
+        Keyframe prev = (Keyframe) keyframes.get(index - 1);
+
+        return prev != null && prev.getInterpolation().has(Interpolations.BEZIER);
     }
 
     @Override

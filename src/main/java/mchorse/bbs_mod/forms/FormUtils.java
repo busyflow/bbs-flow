@@ -237,6 +237,11 @@ public class FormUtils
 
     public static Form getForm(Form form, String path)
     {
+        if (form == null || path == null || path.isEmpty())
+        {
+            return form;
+        }
+
         for (String s : splitPath(path))
         {
             BodyPart part = form.parts.get(s) instanceof BodyPart bodyPart ? bodyPart : null;

@@ -133,7 +133,8 @@ public class UIKeyframes extends UITimelineCanvas
     /** Curves the graph shows: gathered when it opens, joined by tracks picked while it is open.
      * Empty means every visible numeric track. */
     private final List<UIKeyframeSheet> graphTracks = new ArrayList<>();
-    private SheetCache valueGesture;
+    private boolean valueGestureActive;
+    private final Map<UIKeyframeSheet, BaseType> valueGestureBefore = new java.util.LinkedHashMap<>();
     private final Map<UIKeyframeSheet, List<Integer>> valueSelection = new HashMap<>();
 
     /** The picked key's track: the value panel edits it and the graph draws it on top. */
@@ -214,19 +215,30 @@ public class UIKeyframes extends UITimelineCanvas
 
     public void beginValueGesture()
     {
-        if (this.valueGesture != null) return;
-        this.valueGesture = new SheetCache(this.getSheets(), true);
+        if (this.valueGestureActive) return;
+        this.valueGestureActive = true;
+        this.valueGestureBefore.clear();
         this.valueSelection.clear();
-        for (UIKeyframeSheet sheet : this.getSheets())
-            this.valueSelection.put(sheet, new ArrayList<>(sheet.selection.getIndices()));
     }
 
     public void applyValueChange(UIKeyframeSheet sheet, Runnable edit)
     {
-        if (this.valueGesture == null) sheet.channel.preNotify(this.getAutoKeyframeTick() == null
-            ? IValueListener.FLAG_DEFAULT : IValueListener.FLAG_BATCH);
+        if (!this.valueGestureActive)
+        {
+            sheet.channel.preNotify(this.getAutoKeyframeTick() == null
+                ? IValueListener.FLAG_DEFAULT : IValueListener.FLAG_BATCH);
+        }
+        else if (!this.valueGestureBefore.containsKey(sheet))
+        {
+            /* Lazy per-sheet snapshot: only serialize sheets that this gesture actually touches
+             * instead of snapshotting every sheet in the editor on gizmo/trackpad press. */
+            this.valueGestureBefore.put(sheet, sheet.channel.toData());
+            this.valueSelection.put(sheet, new ArrayList<>(sheet.selection.getIndices()));
+        }
+
         edit.run();
-        if (this.valueGesture == null)
+
+        if (!this.valueGestureActive)
         {
             sheet.channel.postNotify();
         }
@@ -257,20 +269,29 @@ public class UIKeyframes extends UITimelineCanvas
 
     public void endValueGesture()
     {
-        if (this.valueGesture == null) return;
-        SheetCache beforeState = this.valueGesture;
-        this.valueGesture = null;
-        Map<UIKeyframeSheet, BaseType> after = new HashMap<>();
-        Map<UIKeyframeSheet, List<Integer>> selection = new HashMap<>();
-        for (Pair<BaseType, UIKeyframeSheet> before : beforeState.data)
+        if (!this.valueGestureActive) return;
+        this.valueGestureActive = false;
+
+        if (this.valueGestureBefore.isEmpty())
         {
-            selection.put(before.b, new ArrayList<>(before.b.selection.getIndices()));
-            before.b.selection.clear();
-            before.b.selection.addAll(this.valueSelection.get(before.b));
-            BaseType data = before.b.channel.toData();
-            if (before.a.equals(data)) continue;
-            after.put(before.b, data);
-            before.b.channel.fromData(before.a);
+            this.valueSelection.clear();
+            return;
+        }
+
+        Map<UIKeyframeSheet, BaseType> after = new java.util.LinkedHashMap<>();
+        Map<UIKeyframeSheet, List<Integer>> selection = new HashMap<>();
+        for (Map.Entry<UIKeyframeSheet, BaseType> entry : this.valueGestureBefore.entrySet())
+        {
+            UIKeyframeSheet sheet = entry.getKey();
+            BaseType before = entry.getValue();
+            selection.put(sheet, new ArrayList<>(sheet.selection.getIndices()));
+            sheet.selection.clear();
+            List<Integer> prevSel = this.valueSelection.get(sheet);
+            if (prevSel != null) sheet.selection.addAll(prevSel);
+            BaseType data = sheet.channel.toData();
+            if (before.equals(data)) continue;
+            after.put(sheet, data);
+            sheet.channel.fromData(before);
         }
         for (UIKeyframeSheet sheet : after.keySet()) sheet.channel.preNotify(IValueListener.FLAG_UNMERGEABLE);
         for (UIKeyframeSheet sheet : selection.keySet())
@@ -283,21 +304,25 @@ public class UIKeyframes extends UITimelineCanvas
             sheet.channel.fromData(after.get(sheet));
             sheet.channel.postNotify(IValueListener.FLAG_UNMERGEABLE);
         }
+        this.valueGestureBefore.clear();
         this.valueSelection.clear();
         this.triggerChange();
     }
 
     public void cancelValueGesture()
     {
-        if (this.valueGesture == null) return;
-        for (Pair<BaseType, UIKeyframeSheet> before : this.valueGesture.data)
+        if (!this.valueGestureActive) return;
+        this.valueGestureActive = false;
+        for (Map.Entry<UIKeyframeSheet, BaseType> entry : this.valueGestureBefore.entrySet())
         {
-            before.b.channel.fromData(before.a);
-            bumpChannelAndFilmVersion(before.b.channel);
-            before.b.selection.clear();
-            before.b.selection.addAll(this.valueSelection.get(before.b));
+            UIKeyframeSheet sheet = entry.getKey();
+            sheet.channel.fromData(entry.getValue());
+            bumpChannelAndFilmVersion(sheet.channel);
+            sheet.selection.clear();
+            List<Integer> prevSel = this.valueSelection.get(sheet);
+            if (prevSel != null) sheet.selection.addAll(prevSel);
         }
-        this.valueGesture = null;
+        this.valueGestureBefore.clear();
         this.valueSelection.clear();
         this.triggerChange();
     }
@@ -437,7 +462,7 @@ public class UIKeyframes extends UITimelineCanvas
 
         /* Keys */
         IKey category = UIKeys.KEYFRAMES_KEYS_CATEGORY;
-        Supplier<Boolean> canModify = () -> !this.isInteracting() && this.valueGesture == null;
+        Supplier<Boolean> canModify = () -> !this.isInteracting() && !this.valueGestureActive;
 
         this.keys().register(Keys.KEYFRAMES_ENABLE, this::toggleEnabled).inside().category(category).active(canModify);
         this.keys().register(Keys.KEYFRAMES_MAXIMIZE, this::resetView).inside().category(category);
@@ -1950,8 +1975,8 @@ public class UIKeyframes extends UITimelineCanvas
                 found = pair.a;
             }
 
-            this.cacheKeyframes();
-
+            /* Defer cacheKeyframes() until the press actually becomes a drag (dragging 0 -> 1)
+             * so plain clicks on the timeline don't serialize every sheet. */
             if (found != null)
             {
                 this.originalT = found.getTick();
@@ -2195,6 +2220,11 @@ public class UIKeyframes extends UITimelineCanvas
         else if (this.dragging == 0 && mouseHasMoved)
         {
             this.dragging = 1;
+
+            if (this.draggingData != null && this.cache == null)
+            {
+                this.cacheKeyframes();
+            }
         }
         else if (this.dragging == 1)
         {
@@ -2311,7 +2341,12 @@ public class UIKeyframes extends UITimelineCanvas
     {
         MapType selection = new MapType();
         for (UIKeyframeSheet sheet : this.getSheets())
-            selection.put(sheet.id, DataStorageUtils.intListToData(sheet.selection.getIndices()));
+        {
+            if (sheet.selection.hasAny())
+            {
+                selection.put(sheet.id, DataStorageUtils.intListToData(sheet.selection.getIndices()));
+            }
+        }
         data.put("key_selection", selection);
 
         UIKeyframeSheet pickedSheet = this.dopeSheet.getSheet(this.pickedKeyframe);

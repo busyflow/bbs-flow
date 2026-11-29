@@ -375,10 +375,12 @@ public class UIReplayPropTransform extends UIPropTransform
 
         if (isMulti && !kfs.isEmpty() && kfs.size() == origValues.length)
         {
-            for (int i = 0; i < kfs.size(); i++)
+            for (int i = 0, c = kfs.size(); i < c; i++)
             {
-                kfs.get(i).setValue(origValues[i] + delta, true);
+                kfs.get(i).setValue(origValues[i] + delta, false);
             }
+
+            channel.bumpVersion();
         }
         else
         {

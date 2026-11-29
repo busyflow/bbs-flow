@@ -31,6 +31,14 @@ public class SceneDepth
     private static boolean failed;
     private static boolean warned;
 
+    /* Cached validation key so glGetError() is only probed when FBO/size/shader-pack changes,
+     * never every single frame (glGetError forces a synchronous GPU driver pipeline drain). */
+    private static int validatedFbo = -1;
+    private static int validatedW = -1;
+    private static int validatedH = -1;
+    private static boolean validatedIris;
+    private static boolean validatedOk;
+
     /* The world projection's depth terms: distance = b / (ndcZ + a) */
     private static float a;
     private static float b;
@@ -38,6 +46,7 @@ public class SceneDepth
     /* Where in the texture the world was drawn, as fractions of it */
     private static final float[] viewport = new float[4];
     private static final int[] glViewport = new int[4];
+    private static final float[] CLEAR_DEPTH_ONE = {1F};
 
     /** Copy the main framebuffer's depth now; call at the end of a world pass. */
     public static void capture()
@@ -56,8 +65,18 @@ public class SceneDepth
             return;
         }
 
-        int previousDraw = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousRead = GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        boolean iris = mchorse.bbs_mod.client.BBSRendering.isIrisShadersEnabled();
+        boolean needsValidate = main.fbo != validatedFbo || w != validatedW || h != validatedH || iris != validatedIris;
+
+        if (!needsValidate && !validatedOk)
+        {
+            return;
+        }
+
+        /* Without Iris, main.fbo IS the active draw/read FBO and its viewport is (0, 0, w, h),
+         * avoiding 3 synchronous glGetInteger* queries every frame. */
+        int previousDraw = iris ? GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) : main.fbo;
+        int previousRead = iris ? GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING) : main.fbo;
 
         if (!ensure(w, h))
         {
@@ -67,17 +86,29 @@ public class SceneDepth
             return;
         }
 
-        /* Earlier errors aren't this copy's */
-        while (GL11.glGetError() != GL11.GL_NO_ERROR);
+        if (needsValidate)
+        {
+            /* Earlier errors aren't this copy's */
+            while (GL11.glGetError() != GL11.GL_NO_ERROR);
+        }
 
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.fbo);
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);
         GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
 
-        int error = GL11.glGetError();
+        int error = needsValidate ? GL11.glGetError() : GL11.GL_NO_ERROR;
 
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+
+        if (needsValidate)
+        {
+            validatedFbo = main.fbo;
+            validatedW = w;
+            validatedH = h;
+            validatedIris = iris;
+            validatedOk = error == GL11.GL_NO_ERROR;
+        }
 
         if (error != GL11.GL_NO_ERROR)
         {
@@ -97,11 +128,21 @@ public class SceneDepth
         a = projection.m22();
         b = projection.m32();
 
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, glViewport);
-        viewport[0] = glViewport[0] / (float) w;
-        viewport[1] = glViewport[1] / (float) h;
-        viewport[2] = glViewport[2] / (float) w;
-        viewport[3] = glViewport[3] / (float) h;
+        if (iris)
+        {
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, glViewport);
+            viewport[0] = glViewport[0] / (float) w;
+            viewport[1] = glViewport[1] / (float) h;
+            viewport[2] = glViewport[2] / (float) w;
+            viewport[3] = glViewport[3] / (float) h;
+        }
+        else
+        {
+            viewport[0] = 0F;
+            viewport[1] = 0F;
+            viewport[2] = 1F;
+            viewport[3] = 1F;
+        }
 
         capturedAt = System.currentTimeMillis();
     }

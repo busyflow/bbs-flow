@@ -58,7 +58,24 @@ public class OrbitViewGizmo
         Colors.A100 | Colors.BLUE
     };
 
+    private static final float[] COS = new float[SEGMENTS + 1];
+    private static final float[] SIN = new float[SEGMENTS + 1];
+
+    static
+    {
+        for (int i = 0; i <= SEGMENTS; i++)
+        {
+            double a = i / (double) SEGMENTS * Math.PI * 2D;
+            COS[i] = (float) Math.cos(a);
+            SIN[i] = (float) Math.sin(a);
+        }
+    }
+
     private final UIFilmController controller;
+    private final Matrix3f tempView = new Matrix3f();
+    private final Vector3f tempVector = new Vector3f();
+    private final Ball[] ballsBuffer = new Ball[AXES.length];
+    private final Ball[] sortedBuffer = new Ball[AXES.length];
 
     private boolean pressed;
     private int pressedAxis = -1;
@@ -143,14 +160,14 @@ public class OrbitViewGizmo
         float cy = this.centerY(area);
         float extent = this.radius() + this.ballRadius() + 4F;
 
-        context.batcher.flush();
+        context.batcher.flushBatch();
 
         boolean layer = AntialiasedLayer.beginUI(cx - extent, cy - extent, extent * 2F, extent * 2F);
 
         try
         {
             this.renderBall(context, area);
-            context.batcher.flush();
+            context.batcher.flushBatch();
         }
         finally
         {
@@ -174,42 +191,70 @@ public class OrbitViewGizmo
         int hoveredAxis = hover && !this.dragged ? this.getHoveredAxis(balls, context.mouseX, context.mouseY) : -1;
         Batcher2D batcher = context.batcher;
 
-        if (hover)
+        System.arraycopy(balls, 0, this.sortedBuffer, 0, balls.length);
+        /* 6-element insertion sort: zero allocations, zero comparator overhead */
+        for (int i = 1; i < this.sortedBuffer.length; i++)
         {
-            this.fillCircle(batcher, cx, cy, hoverRadius, Colors.setA(Colors.WHITE, 0.2F));
+            Ball key = this.sortedBuffer[i];
+            int j = i - 1;
+
+            while (j >= 0 && this.sortedBuffer[j].z > key.z)
+            {
+                this.sortedBuffer[j + 1] = this.sortedBuffer[j];
+                j--;
+            }
+
+            this.sortedBuffer[j + 1] = key;
         }
 
-        Ball[] sorted = balls.clone();
-
-        Arrays.sort(sorted, Comparator.comparingDouble(Ball::z));
-
         FontRenderer font = batcher.getFont();
+        Matrix4f matrix = batcher.getContext().getMatrices().peek().getPositionMatrix();
+        BufferBuilder builder = Tessellator.getInstance().getBuffer();
+        boolean geometryOpen = false;
 
-        for (Ball ball : sorted)
+        if (hover)
         {
-            int axis = ball.index() % 3;
-            boolean positive = ball.index() < 3;
-            boolean hovered = ball.index() == hoveredAxis;
+            builder.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+            geometryOpen = true;
+            this.appendCircle(builder, matrix, cx, cy, hoverRadius, Colors.setA(Colors.WHITE, 0.2F));
+        }
+
+        for (int i = 0; i < this.sortedBuffer.length; i++)
+        {
+            Ball ball = this.sortedBuffer[i];
+            int axis = ball.index % 3;
+            boolean positive = ball.index < 3;
+            boolean hovered = ball.index == hoveredAxis;
 
             /* Depth cue: balls on the far hemisphere are smaller and dimmer. */
-            float t = (ball.z() + 1F) * 0.5F;
+            float t = (ball.z + 1F) * 0.5F;
             float r = this.ballRadius() * Lerps.lerp(0.85F, 1.05F, t);
             float ring = Math.max(1.5F, r * 0.22F);
             int color = Colors.lerp(0xFF333333, COLORS[axis], Lerps.lerp(0.45F, 1F, t));
 
+            if (!geometryOpen)
+            {
+                batcher.flushBatch();
+                builder.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+                geometryOpen = true;
+            }
+
             if (positive)
             {
-                this.line(batcher, cx, cy, ball.x(), ball.y(), Math.max(1.5F, r * 0.28F), color);
-                this.fillCircle(batcher, ball.x(), ball.y(), r, color);
+                this.appendLine(builder, matrix, cx, cy, ball.x, ball.y, Math.max(1.5F, r * 0.28F), color);
+                this.appendCircle(builder, matrix, ball.x, ball.y, r, color);
             }
             else
             {
-                this.annulus(batcher, ball.x(), ball.y(), r - ring, r, color);
-                this.fillCircle(batcher, ball.x(), ball.y(), r - ring, Colors.setA(color, hovered ? 0.6F : 0.25F));
+                this.appendAnnulus(builder, matrix, ball.x, ball.y, r - ring, r, color);
+                this.appendCircle(builder, matrix, ball.x, ball.y, r - ring, Colors.setA(color, hovered ? 0.6F : 0.25F));
             }
 
             if (positive || hovered)
             {
+                this.drawGeometry(builder);
+                geometryOpen = false;
+
                 String label = LABELS[axis];
 
                 /* 0xFFFEFEFE reads as white, but dodges the light theme's
@@ -217,8 +262,13 @@ public class OrbitViewGizmo
                  * on a themed UI background). */
                 int labelColor = hovered ? 0xFFFEFEFE : 0xFF1D1D1D;
 
-                batcher.text(label, ball.x() - font.getWidth(label) / 2F + 0.5F, ball.y() - 3F, labelColor, false);
+                batcher.text(label, ball.x - font.getWidth(label) / 2F + 0.5F, ball.y - 3F, labelColor, false);
             }
+        }
+
+        if (geometryOpen)
+        {
+            this.drawGeometry(builder);
         }
     }
 
@@ -290,13 +340,12 @@ public class OrbitViewGizmo
 
     private Ball[] getBalls(Area area)
     {
-        Matrix3f view = new Matrix3f(this.controller.panel.lastView);
+        Matrix3f view = this.tempView.set(this.controller.panel.lastView);
         Quaternionf anchor = this.controller.orbit.getAnchorRotation();
         float cx = this.centerX(area);
         float cy = this.centerY(area);
         float arm = this.radius() - this.ballRadius();
-        Ball[] balls = new Ball[AXES.length];
-        Vector3f vector = new Vector3f();
+        Vector3f vector = this.tempVector;
 
         for (int i = 0; i < AXES.length; i++)
         {
@@ -304,11 +353,16 @@ public class OrbitViewGizmo
             anchor.transform(vector.set(AXES[i][0], AXES[i][1], AXES[i][2]));
             view.transform(vector);
 
+            if (this.ballsBuffer[i] == null)
+            {
+                this.ballsBuffer[i] = new Ball();
+            }
+
             /* View space is y-up, screen space is y-down. */
-            balls[i] = new Ball(i, cx + vector.x * arm, cy - vector.y * arm, vector.z);
+            this.ballsBuffer[i].set(i, cx + vector.x * arm, cy - vector.y * arm, vector.z);
         }
 
-        return balls;
+        return this.ballsBuffer;
     }
 
     private int getHoveredAxis(Ball[] balls, int mouseX, int mouseY)
@@ -319,60 +373,45 @@ public class OrbitViewGizmo
 
         for (Ball ball : balls)
         {
-            float dx = mouseX - ball.x();
-            float dy = mouseY - ball.y();
+            float dx = mouseX - ball.x;
+            float dy = mouseY - ball.y;
 
-            if (dx * dx + dy * dy <= r * r && ball.z() > bestZ)
+            if (dx * dx + dy * dy <= r * r && ball.z > bestZ)
             {
-                bestZ = ball.z();
-                result = ball.index();
+                bestZ = ball.z;
+                result = ball.index;
             }
         }
 
         return result;
     }
 
-    /* Drawing primitives (winding matches Batcher2D's quads) */
+    /* Drawing primitives (all batched into TRIANGLES so consecutive shapes share one draw call) */
 
-    private void fillCircle(Batcher2D batcher, float x, float y, float radius, int color)
+    private void appendCircle(BufferBuilder builder, Matrix4f matrix, float x, float y, float radius, int color)
     {
-        batcher.flush();
-        Matrix4f matrix = batcher.getContext().getMatrices().peek().getPositionMatrix();
-        BufferBuilder builder = Tessellator.getInstance().getBuffer();
-
-        builder.begin(VertexFormat.DrawMode.TRIANGLE_FAN, VertexFormats.POSITION_COLOR);
-        builder.vertex(matrix, x, y, 0F).color(color).next();
-
-        for (int i = 0; i <= SEGMENTS; i++)
-        {
-            double a = i / (double) SEGMENTS * Math.PI * 2D;
-
-            builder.vertex(matrix, (float) (x - Math.cos(a) * radius), (float) (y + Math.sin(a) * radius), 0F).color(color).next();
-        }
-
-        this.draw(batcher, builder);
-    }
-
-    private void annulus(Batcher2D batcher, float x, float y, float inner, float outer, int color)
-    {
-        batcher.flush();
-        Matrix4f matrix = batcher.getContext().getMatrices().peek().getPositionMatrix();
-        BufferBuilder builder = Tessellator.getInstance().getBuffer();
-
-        builder.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-
         for (int i = 0; i < SEGMENTS; i++)
         {
-            double a1 = i / (double) SEGMENTS * Math.PI * 2D;
-            double a2 = (i + 1) / (double) SEGMENTS * Math.PI * 2D;
-            float ix1 = (float) (x - Math.cos(a1) * inner);
-            float iy1 = (float) (y + Math.sin(a1) * inner);
-            float ix2 = (float) (x - Math.cos(a2) * inner);
-            float iy2 = (float) (y + Math.sin(a2) * inner);
-            float ox1 = (float) (x - Math.cos(a1) * outer);
-            float oy1 = (float) (y + Math.sin(a1) * outer);
-            float ox2 = (float) (x - Math.cos(a2) * outer);
-            float oy2 = (float) (y + Math.sin(a2) * outer);
+            builder.vertex(matrix, x, y, 0F).color(color).next();
+            builder.vertex(matrix, x - COS[i] * radius, y + SIN[i] * radius, 0F).color(color).next();
+            builder.vertex(matrix, x - COS[i + 1] * radius, y + SIN[i + 1] * radius, 0F).color(color).next();
+        }
+    }
+
+    private void appendAnnulus(BufferBuilder builder, Matrix4f matrix, float x, float y, float inner, float outer, int color)
+    {
+        for (int i = 0; i < SEGMENTS; i++)
+        {
+            float c1 = COS[i], s1 = SIN[i];
+            float c2 = COS[i + 1], s2 = SIN[i + 1];
+            float ix1 = x - c1 * inner;
+            float iy1 = y + s1 * inner;
+            float ix2 = x - c2 * inner;
+            float iy2 = y + s2 * inner;
+            float ox1 = x - c1 * outer;
+            float oy1 = y + s1 * outer;
+            float ox2 = x - c2 * outer;
+            float oy2 = y + s2 * outer;
 
             builder.vertex(matrix, ix2, iy2, 0F).color(color).next();
             builder.vertex(matrix, ix1, iy1, 0F).color(color).next();
@@ -381,11 +420,9 @@ public class OrbitViewGizmo
             builder.vertex(matrix, ox1, oy1, 0F).color(color).next();
             builder.vertex(matrix, ox2, oy2, 0F).color(color).next();
         }
-
-        this.draw(batcher, builder);
     }
 
-    private void line(Batcher2D batcher, float x1, float y1, float x2, float y2, float width, int color)
+    private void appendLine(BufferBuilder builder, Matrix4f matrix, float x1, float y1, float x2, float y2, float width, int color)
     {
         float dx = x2 - x1;
         float dy = y2 - y1;
@@ -399,28 +436,34 @@ public class OrbitViewGizmo
         float nx = -dy / length * width / 2F;
         float ny = dx / length * width / 2F;
 
-        batcher.flush();
-        Matrix4f matrix = batcher.getContext().getMatrices().peek().getPositionMatrix();
-        BufferBuilder builder = Tessellator.getInstance().getBuffer();
-
-        builder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         builder.vertex(matrix, x1 - nx, y1 - ny, 0F).color(color).next();
         builder.vertex(matrix, x1 + nx, y1 + ny, 0F).color(color).next();
         builder.vertex(matrix, x2 + nx, y2 + ny, 0F).color(color).next();
+        builder.vertex(matrix, x1 - nx, y1 - ny, 0F).color(color).next();
+        builder.vertex(matrix, x2 + nx, y2 + ny, 0F).color(color).next();
         builder.vertex(matrix, x2 - nx, y2 - ny, 0F).color(color).next();
-
-        this.draw(batcher, builder);
     }
 
-    private void draw(Batcher2D batcher, BufferBuilder builder)
+    private void drawGeometry(BufferBuilder builder)
     {
         RenderSystem.enableBlend();
         RenderSystem.setShader(GameRenderer::getPositionColorProgram);
         BufferRenderer.drawWithGlobalProgram(builder.end());
-
-        batcher.getContext().draw();
     }
 
-    private record Ball(int index, float x, float y, float z)
-    {}
+    private static final class Ball
+    {
+        int index;
+        float x;
+        float y;
+        float z;
+
+        void set(int index, float x, float y, float z)
+        {
+            this.index = index;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+    }
 }

@@ -30,15 +30,24 @@ public interface ICubicRenderer
     {
         Vector3f translate = group.current.translate;
         Vector3f pivot = group.initial.translate;
+        float dx = -(translate.x - pivot.x);
+        float dy = translate.y - pivot.y;
+        float dz = translate.z - pivot.z;
 
-        stack.translate(-(translate.x - pivot.x) / 16F, (translate.y - pivot.y) / 16F, (translate.z - pivot.z) / 16F);
+        if (dx != 0F || dy != 0F || dz != 0F)
+        {
+            stack.translate(dx / 16F, dy / 16F, dz / 16F);
+        }
     }
 
     public static void moveToGroupPivot(MatrixStack stack, ModelGroup group)
     {
         Vector3f pivot = group.initial.translate;
 
-        stack.translate(pivot.x / 16F, pivot.y / 16F, pivot.z / 16F);
+        if (pivot.x != 0F || pivot.y != 0F || pivot.z != 0F)
+        {
+            stack.translate(pivot.x / 16F, pivot.y / 16F, pivot.z / 16F);
+        }
     }
 
     public static void rotateGroup(MatrixStack stack, ModelGroup group)
@@ -71,24 +80,48 @@ public interface ICubicRenderer
     {
         Vector3f scale = group.current.scale;
 
-        MatrixStackUtils.scaleStack(stack, scale.x, scale.y, scale.z);
+        if (scale.x != 1F || scale.y != 1F || scale.z != 1F)
+        {
+            MatrixStackUtils.scaleStack(stack, scale.x, scale.y, scale.z);
+        }
     }
 
     public static void moveBackFromGroupPivot(MatrixStack stack, ModelGroup group)
     {
         Vector3f pivot = group.initial.translate;
 
-        stack.translate(-pivot.x / 16F, -pivot.y / 16F, -pivot.z / 16F);
+        if (pivot.x != 0F || pivot.y != 0F || pivot.z != 0F)
+        {
+            stack.translate(-pivot.x / 16F, -pivot.y / 16F, -pivot.z / 16F);
+        }
     }
 
     public default void applyGroupTransformations(MatrixStack stack, ModelGroup group)
     {
         offsetGroup(stack, group);
         translateGroup(stack, group);
-        moveToGroupPivot(stack, group);
-        rotateGroup(stack, group);
-        scaleGroup(stack, group);
-        moveBackFromGroupPivot(stack, group);
+
+        Vector3f scale = group.current.scale;
+        boolean hasScale = scale.x != 1F || scale.y != 1F || scale.z != 1F;
+        boolean hasRot = group.orient != null
+            || group.current.rotationMode == Transform.RotationMode.QUATERNION
+            || group.current.rotate.x != 0F
+            || group.current.rotate.y != 0F
+            || group.current.rotate.z != 0F;
+
+        if (hasRot || hasScale)
+        {
+            moveToGroupPivot(stack, group);
+            if (hasRot)
+            {
+                rotateGroup(stack, group);
+            }
+            if (hasScale)
+            {
+                MatrixStackUtils.scaleStack(stack, scale.x, scale.y, scale.z);
+            }
+            moveBackFromGroupPivot(stack, group);
+        }
     }
 
     public boolean renderGroup(BufferBuilder builder, MatrixStack stack, ModelGroup group, Model model);

@@ -111,6 +111,8 @@ public class BBSRendering
     private static Framebuffer framebuffer;
     private static Framebuffer clientFramebuffer;
     private static Texture texture;
+    private static Texture previewTextureView;
+    private static boolean directPreviewActive;
     private static mchorse.bbs_mod.graphics.Framebuffer /* NECESSARY */ exportFramebuffer;
 
     /* The proportions of the export frame an editor preview marks with bands over a render that
@@ -248,6 +250,30 @@ public class BBSRendering
         return texture;
     }
 
+    /**
+     * Texture to display in live editor previews. Points directly at {@link #framebuffer}'s
+     * color attachment when no export blit was needed this frame, avoiding a redundant full-res
+     * FBO copy on every frame.
+     */
+    public static Texture getPreviewTexture()
+    {
+        if (directPreviewActive && framebuffer != null && framebuffer.getColorAttachment() > 0)
+        {
+            if (previewTextureView == null)
+            {
+                previewTextureView = new Texture();
+            }
+
+            previewTextureView.id = framebuffer.getColorAttachment();
+            previewTextureView.width = framebuffer.textureWidth;
+            previewTextureView.height = framebuffer.textureHeight;
+
+            return previewTextureView;
+        }
+
+        return getTexture();
+    }
+
     public static void startTick()
     {
         capturedModelBlocks.clear();
@@ -291,20 +317,16 @@ public class BBSRendering
 
     public static void resizeExtraFramebuffers()
     {
-        Set<Framebuffer> buffers = new HashSet<>();
         MinecraftClient mc = MinecraftClient.getInstance();
+        int w = mc.getWindow().getFramebufferWidth();
+        int h = mc.getWindow().getFramebufferHeight();
 
-        buffers.add(mc.worldRenderer.getEntityOutlinesFramebuffer());
-        buffers.add(mc.worldRenderer.getTranslucentFramebuffer());
-        buffers.add(mc.worldRenderer.getEntityFramebuffer());
-        buffers.add(mc.worldRenderer.getParticlesFramebuffer());
-        buffers.add(mc.worldRenderer.getWeatherFramebuffer());
-        buffers.add(mc.worldRenderer.getCloudsFramebuffer());
-
-        for (Framebuffer buffer : buffers)
-        {
-            resizeFramebuffer(buffer);
-        }
+        resizeFramebuffer(mc.worldRenderer.getEntityOutlinesFramebuffer(), w, h);
+        resizeFramebuffer(mc.worldRenderer.getTranslucentFramebuffer(), w, h);
+        resizeFramebuffer(mc.worldRenderer.getEntityFramebuffer(), w, h);
+        resizeFramebuffer(mc.worldRenderer.getParticlesFramebuffer(), w, h);
+        resizeFramebuffer(mc.worldRenderer.getWeatherFramebuffer(), w, h);
+        resizeFramebuffer(mc.worldRenderer.getCloudsFramebuffer(), w, h);
     }
 
     public static void resizeFramebuffer(Framebuffer framebuffer)
@@ -315,8 +337,16 @@ public class BBSRendering
         }
 
         MinecraftClient mc = MinecraftClient.getInstance();
-        int w = mc.getWindow().getFramebufferWidth();
-        int h = mc.getWindow().getFramebufferHeight();
+
+        resizeFramebuffer(framebuffer, mc.getWindow().getFramebufferWidth(), mc.getWindow().getFramebufferHeight());
+    }
+
+    private static void resizeFramebuffer(Framebuffer framebuffer, int w, int h)
+    {
+        if (framebuffer == null)
+        {
+            return;
+        }
 
         if (framebuffer.textureWidth == w && framebuffer.textureHeight == h)
         {
@@ -506,43 +536,64 @@ public class BBSRendering
 
     public static void onRenderBeforeScreen()
     {
-        Texture texture = getTexture();
+        if (!customSize && !toggleFramebuffer)
+        {
+            directPreviewActive = false;
+
+            return;
+        }
+
         int targetWidth = getVideoWidth();
         int targetHeight = getVideoHeight();
+        boolean needsExportBlit = canRecord
+            || holdingExportFrame
+            || pendingExportResolutionAction != null
+            || BBSModClient.getVideoRecorder().isRecording()
+            || framebuffer == null
+            || framebuffer.textureWidth != targetWidth
+            || framebuffer.textureHeight != targetHeight;
 
-        if (texture.width != targetWidth || texture.height != targetHeight)
+        if (needsExportBlit)
         {
-            texture.bind();
-            texture.setSize(targetWidth, targetHeight);
-            texture.unbind();
-        }
+            directPreviewActive = false;
 
-        if (exportFramebuffer == null)
+            Texture texture = getTexture();
+
+            if (texture.width != targetWidth || texture.height != targetHeight)
+            {
+                texture.bind();
+                texture.setSize(targetWidth, targetHeight);
+                texture.unbind();
+            }
+
+            if (exportFramebuffer == null)
+            {
+                exportFramebuffer = new mchorse.bbs_mod.graphics.Framebuffer();
+                exportFramebuffer.attach(texture, GL30.GL_COLOR_ATTACHMENT0);
+                exportFramebuffer.unbind();
+            }
+
+            /* The export framebuffer is rendered at the display's native resolution, which on
+             * HiDPI screens (such as Retina) is larger than the requested video size. Downscale
+             * it into the export texture with a linear blit so the recording stays at the
+             * resolution the user asked for (and gains free supersampling). A plain
+             * glCopyTexSubImage2D can't rescale, so it would copy the full-size frame and
+             * overflow the video recorder's frame buffer (macOS crashes in storeVecColor_BGR_UB). */
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer.fbo);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, exportFramebuffer.id);
+            GL30.glBlitFramebuffer(
+                0, 0, framebuffer.textureWidth, framebuffer.textureHeight,
+                0, 0, targetWidth, targetHeight,
+                GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR
+            );
+
+            int restoreFbo = toggleFramebuffer ? framebuffer.fbo : MinecraftClient.getInstance().getFramebuffer().fbo;
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, restoreFbo);
+        }
+        else
         {
-            exportFramebuffer = new mchorse.bbs_mod.graphics.Framebuffer();
-            exportFramebuffer.attach(texture, GL30.GL_COLOR_ATTACHMENT0);
-            exportFramebuffer.unbind();
+            directPreviewActive = true;
         }
-
-        /* The export framebuffer is rendered at the display's native resolution, which on
-         * HiDPI screens (such as Retina) is larger than the requested video size. Downscale
-         * it into the export texture with a linear blit so the recording stays at the
-         * resolution the user asked for (and gains free supersampling). A plain
-         * glCopyTexSubImage2D can't rescale, so it would copy the full-size frame and
-         * overflow the video recorder's frame buffer (macOS crashes in storeVecColor_BGR_UB). */
-        int prevRead = GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        int prevDraw = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer.fbo);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, exportFramebuffer.id);
-        GL30.glBlitFramebuffer(
-            0, 0, framebuffer.textureWidth, framebuffer.textureHeight,
-            0, 0, targetWidth, targetHeight,
-            GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR
-        );
-
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevRead);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
 
         /* Only now does the export texture hold this render - world, shaders and HUD. Taken at
          * the world render instead, it would still hold the render before: the first frame of the
@@ -605,6 +656,11 @@ public class BBSRendering
 
     public static void onRenderChunkLayer(MatrixStack stack)
     {
+        if (!isIrisShadersEnabled())
+        {
+            return;
+        }
+
         WorldRenderContextImpl worldRenderContext = new WorldRenderContextImpl();
         MinecraftClient mc = MinecraftClient.getInstance();
 
@@ -614,10 +670,7 @@ public class BBSRendering
             RenderSystem.getProjectionMatrix(), mc.getBufferBuilders().getEntityVertexConsumers(), null, false, mc.world
         );
 
-        if (isIrisShadersEnabled())
-        {
-            renderCoolStuff(worldRenderContext);
-        }
+        renderCoolStuff(worldRenderContext);
     }
 
     public static void renderHud(DrawContext drawContext, float tickDelta)

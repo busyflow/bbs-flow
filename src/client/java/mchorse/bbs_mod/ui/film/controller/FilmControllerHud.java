@@ -126,12 +126,15 @@ public class FilmControllerHud
                     {
                         BBSProfiler.count(BBSProfiler.Section.UI_PREVIEW_RENDERS);
                     }
-                    else
+                    else if (r != null)
                     {
                         c.batcher.clip(thumbnail.x, thumbnail.y, thumbnail.w, thumbnail.h, c);
                         /* renderPreview, not renderUI: the form's own name card would repeat the
-                         * replay's name standing right beside it. */
-                        FormUtilsClient.renderPreview(form, c, thumbnail.x, thumbnail.y, thumbnail.ex(), thumbnail.ey());
+                         * replay's name standing right beside it. Skip re-entering FormThumbnailCache. */
+                        BBSProfiler.count(BBSProfiler.Section.UI_PREVIEW_RENDERS);
+                        BBSProfiler.begin(BBSProfiler.Timer.UI_PREVIEWS);
+                        r.renderPreview(c, thumbnail.x, thumbnail.y, thumbnail.ex(), thumbnail.ey());
+                        BBSProfiler.end(BBSProfiler.Timer.UI_PREVIEWS);
                         c.batcher.unclip(c);
                     }
                 });

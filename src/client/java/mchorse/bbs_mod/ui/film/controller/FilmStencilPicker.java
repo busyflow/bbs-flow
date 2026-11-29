@@ -303,13 +303,24 @@ public class FilmStencilPicker
             return;
         }
 
-        boolean sceneChanged = this.needsSceneRedraw(altPressed, entity);
+        boolean isPlaying = this.controller.isPlaying();
         boolean mouseMoved = context.mouseX != this.lastPickMouseX || context.mouseY != this.lastPickMouseY;
+
+        /* While playing back, skip hover stencil re-renders when the cursor isn't moving
+         * (unless Alt or target-picking is active), saving a full extra actor render + readback every frame. */
+        if (isPlaying && !mouseMoved && !altPressed && !this.isPickingTarget())
+        {
+            this.stencil.pollAsyncPick();
+
+            return;
+        }
+
+        boolean sceneChanged = this.needsSceneRedraw(altPressed, entity);
 
         if (!sceneChanged)
         {
-            /* Harvest any async PBO readback queued by the previous frame's stencil render. */
-            this.stencil.finishAsyncPick();
+            /* Non-blocking harvest of any completed async PBO readback. */
+            this.stencil.pollAsyncPick();
 
             if (!mouseMoved)
             {
@@ -353,93 +364,101 @@ public class FilmStencilPicker
          * Gizmo#setViewportHeight) so the pick handles line up with what is drawn. */
         Gizmo.INSTANCE.setViewportHeight(viewport.h);
 
-        boolean isPlaying = this.controller.isPlaying();
         Texture mainTexture = this.stencil.getFramebuffer().getMainTexture();
 
         this.stencilMap.setup();
         this.stencil.apply();
 
-        if (this.isPickingTarget())
+        mchorse.bbs_mod.cubic.render.vao.ModelVAORenderer.beginWorldBatch();
+
+        try
         {
-            this.stencilMap.setIncrement(true);
-
-            for (Replay replay : this.controller.panel.getData().replays.getList())
+            if (this.isPickingTarget())
             {
-                IEntity replayEntity = this.controller.getEntities().get(replay.getId());
+                this.stencilMap.setIncrement(true);
 
-                if (replayEntity == null || replay.getId().equals(this.excludedReplay))
+                for (Replay replay : this.controller.panel.getData().replays.getList())
                 {
-                    continue;
+                    IEntity replayEntity = this.controller.getEntities().get(replay.getId());
+
+                    if (replayEntity == null || replay.getId().equals(this.excludedReplay))
+                    {
+                        continue;
+                    }
+
+                    FilmEntityRenderer.renderEntity(FilmControllerContext.instance
+                        .setup(this.controller.getEntities(), replayEntity, replay, renderContext)
+                        .transition(isPlaying ? renderContext.tickDelta() : 0)
+                        .stencil(this.stencilMap)
+                        .relative(replay.relative.get()));
                 }
+            }
+            else if (altPressed)
+            {
+                List<Replay> replays = this.controller.panel.getData().replays.getList();
+                int selectedReplayIndex = this.controller.getCurrentReplayIndex();
+                FilmTarget target = this.controller.getEditTarget();
+
+                /* Walked by list position, not by the entity map: the stencil object index IS the
+                 * replay's position in the film, which is what the pick reads back. */
+                for (int i = 0; i < replays.size(); i++)
+                {
+                    Replay replay = replays.get(i);
+                    IEntity replayEntity = this.controller.getEntities().get(replay.getId());
+
+                    if (replayEntity == null)
+                    {
+                        continue;
+                    }
+
+                    FilmControllerContext filmContext = FilmControllerContext.instance
+                        .setup(this.controller.getEntities(), replayEntity, replay, renderContext)
+                        .transition(isPlaying ? renderContext.tickDelta() : 0)
+                        .stencil(this.stencilMap)
+                        .relative(replay.relative.get());
+
+                    if (i == selectedReplayIndex)
+                    {
+                        this.stencilMap.objectIndex = replays.size() + REPLAY_STENCIL_OFFSET;
+                        this.stencilMap.setIncrement(true);
+
+                        filmContext
+                            .gizmoTarget(target)
+                            .gizmoMask(UIReplaysEditorUtils.getFilmGizmoMask(this.controller.panel, target))
+                            .gizmoView(renderContext.matrixStack().peek().getPositionMatrix())
+                            .replayTransform(this.controller.panel.replayEditor == null ? null : this.controller.panel.replayEditor.replayTransform);
+                    }
+                    else
+                    {
+                        this.stencilMap.objectIndex = i + REPLAY_STENCIL_OFFSET;
+                        this.stencilMap.setIncrement(false);
+                    }
+
+                    FilmEntityRenderer.renderEntity(filmContext);
+                }
+            }
+            else
+            {
+                Replay replay = this.controller.panel.replayEditor.getReplay();
+
+                this.stencilMap.setIncrement(true);
+
+                FilmTarget target = this.controller.getEditTarget();
 
                 FilmEntityRenderer.renderEntity(FilmControllerContext.instance
-                    .setup(this.controller.getEntities(), replayEntity, replay, renderContext)
+                    .setup(this.controller.getEntities(), entity, replay, renderContext)
                     .transition(isPlaying ? renderContext.tickDelta() : 0)
                     .stencil(this.stencilMap)
-                    .relative(replay.relative.get()));
+                    .relative(replay.relative.get())
+                    .gizmoTarget(target)
+                    .gizmoMask(UIReplaysEditorUtils.getFilmGizmoMask(this.controller.panel, target))
+                    .gizmoView(renderContext.matrixStack().peek().getPositionMatrix())
+                    .replayTransform(this.controller.panel.replayEditor == null ? null : this.controller.panel.replayEditor.replayTransform));
             }
         }
-        else if (altPressed)
+        finally
         {
-            List<Replay> replays = this.controller.panel.getData().replays.getList();
-            int selectedReplayIndex = this.controller.getCurrentReplayIndex();
-            FilmTarget target = this.controller.getEditTarget();
-
-            /* Walked by list position, not by the entity map: the stencil object index IS the
-             * replay's position in the film, which is what the pick reads back. */
-            for (int i = 0; i < replays.size(); i++)
-            {
-                Replay replay = replays.get(i);
-                IEntity replayEntity = this.controller.getEntities().get(replay.getId());
-
-                if (replayEntity == null)
-                {
-                    continue;
-                }
-
-                FilmControllerContext filmContext = FilmControllerContext.instance
-                    .setup(this.controller.getEntities(), replayEntity, replay, renderContext)
-                    .transition(isPlaying ? renderContext.tickDelta() : 0)
-                    .stencil(this.stencilMap)
-                    .relative(replay.relative.get());
-
-                if (i == selectedReplayIndex)
-                {
-                    this.stencilMap.objectIndex = replays.size() + REPLAY_STENCIL_OFFSET;
-                    this.stencilMap.setIncrement(true);
-
-                    filmContext
-                        .gizmoTarget(target)
-                        .gizmoMask(UIReplaysEditorUtils.getFilmGizmoMask(this.controller.panel, target))
-                        .gizmoView(renderContext.matrixStack().peek().getPositionMatrix())
-                        .replayTransform(this.controller.panel.replayEditor == null ? null : this.controller.panel.replayEditor.replayTransform);
-                }
-                else
-                {
-                    this.stencilMap.objectIndex = i + REPLAY_STENCIL_OFFSET;
-                    this.stencilMap.setIncrement(false);
-                }
-
-                FilmEntityRenderer.renderEntity(filmContext);
-            }
-        }
-        else
-        {
-            Replay replay = this.controller.panel.replayEditor.getReplay();
-
-            this.stencilMap.setIncrement(true);
-
-            FilmTarget target = this.controller.getEditTarget();
-
-            FilmEntityRenderer.renderEntity(FilmControllerContext.instance
-                .setup(this.controller.getEntities(), entity, replay, renderContext)
-                .transition(isPlaying ? renderContext.tickDelta() : 0)
-                .stencil(this.stencilMap)
-                .relative(replay.relative.get())
-                .gizmoTarget(target)
-                .gizmoMask(UIReplaysEditorUtils.getFilmGizmoMask(this.controller.panel, target))
-                .gizmoView(renderContext.matrixStack().peek().getPositionMatrix())
-                .replayTransform(this.controller.panel.replayEditor == null ? null : this.controller.panel.replayEditor.replayTransform));
+            mchorse.bbs_mod.cubic.render.vao.ModelVAORenderer.endWorldBatch();
         }
 
         int x = (int) ((context.mouseX - viewport.x) / (float) viewport.w * mainTexture.width);

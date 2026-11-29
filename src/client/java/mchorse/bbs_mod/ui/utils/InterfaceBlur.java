@@ -50,6 +50,8 @@ public class InterfaceBlur
     /** down[i]: chain[i] into chain[i + 1]; up[i]: chain[i + 1] into chain[i]. */
     private static PostEffectPass[] down;
     private static PostEffectPass[] up;
+    private static GlUniform[] downOffset;
+    private static GlUniform[] upOffset;
     private static int levels;
     private static int width;
     private static int height;
@@ -118,7 +120,7 @@ public class InterfaceBlur
 
             for (int i = 0; i < n; i++)
             {
-                run(down[i], offset);
+                run(down[i], downOffset[i], offset);
 
                 if (i == 0)
                 {
@@ -128,7 +130,7 @@ public class InterfaceBlur
 
             for (int i = n - 1; i >= 0; i--)
             {
-                run(up[i], offset);
+                run(up[i], upOffset[i], offset);
             }
         }
         finally
@@ -158,10 +160,8 @@ public class InterfaceBlur
         }
     }
 
-    private static void run(PostEffectPass pass, float offset)
+    private static void run(PostEffectPass pass, GlUniform uniform, float offset)
     {
-        GlUniform uniform = pass.getProgram().getUniformByName("Offset");
-
         if (uniform != null)
         {
             uniform.set(offset);
@@ -245,6 +245,8 @@ public class InterfaceBlur
             chain = new Framebuffer[count + 1];
             down = new PostEffectPass[count];
             up = new PostEffectPass[count];
+            downOffset = new GlUniform[count];
+            upOffset = new GlUniform[count];
             chain[0] = main;
 
             w = main.textureWidth;
@@ -265,6 +267,8 @@ public class InterfaceBlur
             {
                 down[i] = pass(mc, DOWN, chain[i], chain[i + 1]);
                 up[i] = pass(mc, UP, chain[i + 1], chain[i]);
+                downOffset[i] = down[i].getProgram().getUniformByName("Offset");
+                upOffset[i] = up[i].getProgram().getUniformByName("Offset");
             }
 
             levels = count;
@@ -316,6 +320,8 @@ public class InterfaceBlur
         chain = null;
         down = null;
         up = null;
+        downOffset = null;
+        upOffset = null;
         levels = 0;
     }
 }

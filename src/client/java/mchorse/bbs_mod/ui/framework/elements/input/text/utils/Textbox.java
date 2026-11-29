@@ -100,11 +100,15 @@ public class Textbox
             text = text.substring(0, this.length);
         }
 
+        if (this.text.equals(text))
+        {
+            return;
+        }
+
         this.text = text;
 
         this.moveCursorToStart();
         this.deselect();
-        this.updateBounds(false);
     }
 
     public void acceptText()

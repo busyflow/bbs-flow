@@ -94,7 +94,7 @@ public class SelectionOutline
 
         BBSProfiler.begin(BBSProfiler.Timer.OUTLINE);
 
-        if (this.needsRedraw(w, h, entity) && this.mask.begin(w, h))
+        if (this.needsRedraw(w, h, entity) && this.mask.beginUI(w, h))
         {
             this.drawMask(world, entity, replay);
             this.mask.end();

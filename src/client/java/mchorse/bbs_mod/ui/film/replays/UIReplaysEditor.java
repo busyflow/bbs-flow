@@ -2060,12 +2060,15 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
         PlayerUtils.teleportToReplay(this.getReplay(), this.filmPanel.getCursor());
     }
 
+    private int skeletonCheckCounter;
+    private Boolean lastCollapseSectionsState;
+
     @Override
     public void render(UIContext context)
     {
         /* Settings can change while this timeline remains open behind another panel. */
         if (this.replay != null && (this.allBodyPartsSetting != TimelineBodyPartSelection.allParts()
-            || this.skeletons != UIReplaysEditorUtils.countSkeletons(this.replay.form.get())
+            || ((this.skeletonCheckCounter++ & 31) == 0 && this.skeletons != UIReplaysEditorUtils.countSkeletons(this.replay.form.get()))
             || this.poseOverlayCount != BBSSettings.recordingPoseOverlays.get()
             || this.transformOverlayCount != BBSSettings.recordingTransformOverlays.get()
             || this.shapeKeyOverlayCount != BBSSettings.recordingShapeKeyOverlays.get()))
@@ -2089,9 +2092,9 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
 
         boolean foldingButtonFits = true;
 
-        for (UIIcon button : this.iconBar.getChildren(UIIcon.class))
+        for (mchorse.bbs_mod.ui.framework.elements.IUIElement child : this.iconBar.getChildren())
         {
-            if (button.isVisible() && button.area.ey() >= this.sectionsToggle.area.y)
+            if (child instanceof UIIcon button && button.isVisible() && button.area.ey() >= this.sectionsToggle.area.y)
             {
                 foldingButtonFits = false;
                 break;
@@ -2102,9 +2105,13 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
         this.sectionsToggle.setEnabled(sectionsAvailable);
         boolean collapseSections = sectionsAvailable && this.keyframeEditor.view.getDopeSheet().hasExpandedSections();
 
-        this.sectionsToggle.both(collapseSections ? Icons.COLLAPSE_ALL : Icons.EXPAND_ALL);
-        this.sectionsToggle.tooltip(L10n.lang(collapseSections
-            ? "bbs.ui.film.replays.collapse_all" : "bbs.ui.film.replays.expand_all"), Direction.RIGHT);
+        if (this.lastCollapseSectionsState == null || this.lastCollapseSectionsState.booleanValue() != collapseSections)
+        {
+            this.lastCollapseSectionsState = collapseSections;
+            this.sectionsToggle.both(collapseSections ? Icons.COLLAPSE_ALL : Icons.EXPAND_ALL);
+            this.sectionsToggle.tooltip(L10n.lang(collapseSections
+                ? "bbs.ui.film.replays.collapse_all" : "bbs.ui.film.replays.expand_all"), Direction.RIGHT);
+        }
         this.partHeader.setVisible(this.timelineVisible && !this.actionsMode && this.replay != null
             && this.keyframeEditor != null);
 
@@ -2205,7 +2212,8 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
             {
                 BaseValue parent = value.getParent();
 
-                if (parent instanceof mchorse.bbs_mod.utils.keyframes.KeyframeChannel<?> channel && this.hasSheetForChannel(channel))
+                if (parent instanceof mchorse.bbs_mod.utils.keyframes.KeyframeChannel<?> channel
+                    && (this.hasSheetForChannel(channel) || !this.belongsToCurrentReplay(channel)))
                 {
                     continue;
                 }
@@ -2215,12 +2223,37 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
 
             if (value instanceof mchorse.bbs_mod.utils.keyframes.KeyframeChannel<?> channel)
             {
-                if (this.hasSheetForChannel(channel))
+                if (this.hasSheetForChannel(channel) || !this.belongsToCurrentReplay(channel))
                 {
                     continue;
                 }
 
                 return false;
+            }
+
+            /* ReplayKeyframes edits (e.g. moving replay root gizmo) never alter the sheet list. */
+            if (value instanceof mchorse.bbs_mod.film.replays.ReplayKeyframes)
+            {
+                continue;
+            }
+
+            /* Non-structural replay fields (shadow, nameTag, anchor, motionPaths, etc.) don't alter timeline sheets. */
+            if (value.getParent() instanceof Replay owner
+                && (value == owner.anchor
+                    || value == owner.nameTag
+                    || value == owner.nameTagHeight
+                    || value == owner.shadow
+                    || value == owner.shadowSize
+                    || value == owner.shadowFollow
+                    || value == owner.shadowOffset
+                    || value == owner.looping
+                    || value == owner.relative
+                    || value == owner.relativeOffset
+                    || value == owner.axesPreview
+                    || value == owner.axesPreviewBone
+                    || value == owner.motionPaths))
+            {
+                continue;
             }
 
             /* Camera / action clip edits don't alter the replay's keyframe sheet layout. */
@@ -2246,6 +2279,19 @@ public class UIReplaysEditor extends UIElement implements IBoneSelectionHost, IL
         }
 
         return true;
+    }
+
+    private boolean belongsToCurrentReplay(BaseValue value)
+    {
+        for (BaseValue cursor = value; cursor != null; cursor = cursor.getParent())
+        {
+            if (cursor instanceof Replay r)
+            {
+                return r == this.replay;
+            }
+        }
+
+        return false;
     }
 
     private boolean hasSheetForChannel(mchorse.bbs_mod.utils.keyframes.KeyframeChannel<?> channel)

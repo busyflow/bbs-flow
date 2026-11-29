@@ -17,7 +17,8 @@ public abstract class BaseValue implements IDataSerializable<BaseType>, IValueNo
     protected BaseValue parent;
 
     private boolean visible = true;
-    private boolean synced;
+    /** 0 = inherit from parent, 1 = synced, -1 = explicitly unsynced (client-only). */
+    private byte syncMode;
     private List<IValueListener> preCallbacks;
     private List<IValueListener> postCallbacks;
 
@@ -66,21 +67,32 @@ public abstract class BaseValue implements IDataSerializable<BaseType>, IValueNo
      */
     public BaseValue synced()
     {
-        this.synced = true;
+        this.syncMode = 1;
 
         return this;
     }
 
-    /** Whether this value is inside a subtree declared {@link #synced()}. */
+    /**
+     * Opt a client-only value (and its subtree) out of live server sync even when an ancestor
+     * is marked {@link #synced()}. Full saves still serialize it normally.
+     */
+    public BaseValue unsynced()
+    {
+        this.syncMode = -1;
+
+        return this;
+    }
+
+    /** Whether this value is inside a subtree declared {@link #synced()} and not opted out via {@link #unsynced()}. */
     public boolean isSynced()
     {
         BaseValue value = this;
 
         while (value != null)
         {
-            if (value.synced)
+            if (value.syncMode != 0)
             {
-                return true;
+                return value.syncMode > 0;
             }
 
             value = value.getParent();

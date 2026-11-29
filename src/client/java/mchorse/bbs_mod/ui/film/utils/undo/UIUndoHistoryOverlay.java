@@ -26,16 +26,36 @@ public class UIUndoHistoryOverlay extends UIOverlayPanel
         this.list = new UIUndoList((l) ->
         {
             int index = this.list.getIndex();
+            var savedCallback = undoManager.getCallback();
 
-            while (undoManager.getCurrentUndoIndex() != index)
+            if (undoManager.getCurrentUndoIndex() != index)
             {
-                if (undoManager.getCurrentUndoIndex() > index)
+                undoManager.setCallback(null);
+
+                try
                 {
-                    undoManager.undo(context.get());
+                    while (undoManager.getCurrentUndoIndex() != index)
+                    {
+                        boolean isLast = Math.abs(undoManager.getCurrentUndoIndex() - index) == 1;
+
+                        if (isLast)
+                        {
+                            undoManager.setCallback(savedCallback);
+                        }
+
+                        if (undoManager.getCurrentUndoIndex() > index)
+                        {
+                            undoManager.undo(context.get());
+                        }
+                        else
+                        {
+                            undoManager.redo(context.get());
+                        }
+                    }
                 }
-                else
+                finally
                 {
-                    undoManager.redo(context.get());
+                    undoManager.setCallback(savedCallback);
                 }
             }
 

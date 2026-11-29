@@ -83,9 +83,24 @@ public class UIKeyframeLoops
         return result;
     }
 
+    private boolean hasAnyLoops()
+    {
+        List<UIKeyframeSheet> sheets = this.view.getOperationSheets();
+
+        for (int i = 0, n = sheets.size(); i < n; i++)
+        {
+            if (!sheets.get(i).channel.getLoops().isEmpty())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private Hit hit(UIContext context)
     {
-        if (!this.view.graphArea.isInside(context) || context.mouseY < this.view.area.y + this.view.getTopMargin()) return null;
+        if (!this.hasAnyLoops() || !this.view.graphArea.isInside(context) || context.mouseY < this.view.area.y + this.view.getTopMargin()) return null;
         boolean dope = !this.view.isEditing();
         List<UIKeyframeSheet> sheets = new ArrayList<>(this.view.getOperationSheets());
         UIKeyframeSheet active = this.view.getPickedSheet();
@@ -342,6 +357,11 @@ public class UIKeyframeLoops
 
     public void render(UIContext context)
     {
+        if (!this.isDragging() && !this.hasAnyLoops())
+        {
+            return;
+        }
+
         Hit hovered = this.hit(context);
         if (this.isDragging()) context.requestCursor(this.resizing ? GLFW.GLFW_HRESIZE_CURSOR : GLFW.GLFW_HAND_CURSOR);
         else if (hovered != null && (!this.view.isEditing() || hovered.sheet == this.view.getPickedSheet()) && context.mouseY >= hovered.y && context.mouseY < hovered.y + hovered.height
@@ -351,13 +371,14 @@ public class UIKeyframeLoops
         }
         boolean dope = this.view.getGraph() == this.view.getDopeSheet();
         int rulerBottom = this.view.area.y + this.view.getTopMargin();
-        context.batcher.clipBox(this.view.graphArea.x, rulerBottom, this.view.graphArea.ex(), this.view.graphArea.ey(), context);
+        boolean clipped = false;
         for (UIKeyframeSheet sheet : this.view.getOperationSheets())
         {
+            if (sheet.channel.getLoops().isEmpty()) continue;
             int y = dope ? this.view.getDopeSheet().getDopeSheetY(sheet) : rulerBottom;
             int height = dope ? this.view.getDopeSheet().getTrackHeight(sheet) : 16;
-            if (dope && this.view.getDopeSheet().getSheet(y + height / 2) != sheet) continue;
             if (y + height < rulerBottom || y > this.view.area.ey()) continue;
+            if (dope && this.view.getDopeSheet().getSheet(y + height / 2) != sheet) continue;
 
             for (Object entry : sheet.channel.getLoops())
             {
@@ -365,6 +386,11 @@ public class UIKeyframeLoops
                 float endTick = sheet.channel.getLoopEnd(loop);
                 int start = this.view.toGraphX(loop.start()), end = this.view.toGraphX(endTick);
                 if (end < this.view.graphArea.x || start > this.view.graphArea.ex()) continue;
+                if (!clipped)
+                {
+                    context.batcher.clipBox(this.view.graphArea.x, rulerBottom, this.view.graphArea.ex(), this.view.graphArea.ey(), context);
+                    clipped = true;
+                }
                 int sourceEnd = this.view.toGraphX(loop.sourceEnd());
                 boolean selected = loop.id().equals(this.selectedId);
                 boolean hover = hovered != null && hovered.loop.id().equals(loop.id())
@@ -389,7 +415,10 @@ public class UIKeyframeLoops
                 this.renderGhosts(context, sheet, loop, endTick, y + height / 2);
             }
         }
-        context.batcher.unclip(context);
+        if (clipped)
+        {
+            context.batcher.unclip(context);
+        }
     }
 
     public void renderStatus(UIContext context)
@@ -418,7 +447,7 @@ public class UIKeyframeLoops
         double lastTick = Math.min(end, this.view.fromGraphX(this.view.graphArea.ex() + 6));
         double pixelPeriod = Math.abs(this.view.toGraphX(loop.sourceEnd()) - this.view.toGraphX(loop.start()));
         double stride = Math.max(1, Math.ceil(8 / Math.max(0.001, pixelPeriod)));
-        context.batcher.flush();
+        context.batcher.flushBatch();
         BufferBuilder builder = Tessellator.getInstance().getBuffer();
         Matrix4f matrix = context.batcher.getContext().getMatrices().peek().getPositionMatrix();
         builder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);

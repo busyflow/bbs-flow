@@ -190,6 +190,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
         int version = Integer.MIN_VALUE;
         int size = -1;
         boolean hasMotionShift;
+        boolean hasDuration;
         boolean[] sameAsPrev;
     }
 
@@ -214,6 +215,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
         meta.version = ver;
         meta.size = count;
         meta.hasMotionShift = false;
+        meta.hasDuration = false;
 
         if (meta.sameAsPrev == null || meta.sameAsPrev.length < count)
         {
@@ -229,6 +231,11 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             if (!meta.hasMotionShift && frame.getMotionShift() != 0F && frame.supportsMotionShift())
             {
                 meta.hasMotionShift = true;
+            }
+
+            if (!meta.hasDuration && frame.getDuration() != 0F)
+            {
+                meta.hasDuration = true;
             }
 
             if (frame.isEnabled())
@@ -590,12 +597,16 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
      */
     public static boolean isNear(double x, double y, int mouseX, int mouseY, boolean checkOnlyX)
     {
+        double dx = mouseX - x;
+
         if (checkOnlyX)
         {
-            return Math.pow(mouseX - x, 2) < 25D;
+            return dx * dx < 25D;
         }
 
-        return Math.pow(mouseX - x, 2) + Math.pow(mouseY - y, 2) < 25D;
+        double dy = mouseY - y;
+
+        return dx * dx + dy * dy < 25D;
     }
 
     /* Sheet management */
@@ -2020,6 +2031,11 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
 
         /* Render custom duration markers. The keyframe shapes themselves belong to the topmost
          * pass ({@link #renderSheetKeyframeShapes}), which draws over the out-of-range shading. */
+        if (!meta.hasDuration)
+        {
+            return;
+        }
+
         int forcedIndex = 0;
 
         for (int j = 0; j < count; j++)

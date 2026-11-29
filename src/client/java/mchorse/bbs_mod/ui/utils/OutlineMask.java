@@ -86,23 +86,50 @@ public class OutlineMask
     /** Start drawing the mask, {@code w} by {@code h} pixels; false (and no {@link #end}) when it can't be made. */
     public boolean begin(int w, int h)
     {
+        return this.beginInternal(w, h, false);
+    }
+
+    /** Fast UI-pass entry point: avoids 5 synchronous glGet* queries by using Minecraft's known main FBO & UI state. */
+    public boolean beginUI(int w, int h)
+    {
+        return this.beginInternal(w, h, true);
+    }
+
+    private boolean beginInternal(int w, int h, boolean knownUI)
+    {
         if (this.failed || !this.ensure(w, h))
         {
             return false;
         }
 
-        this.previousDraw = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        this.previousRead = GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        this.depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        this.depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, this.viewport);
+        if (knownUI)
+        {
+            net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+            int mainFbo = mc.getFramebuffer().fbo;
+            this.previousDraw = mainFbo;
+            this.previousRead = mainFbo;
+            this.depthTest = false;
+            this.depthFunc = GL11.GL_ALWAYS;
+            this.viewport[0] = 0;
+            this.viewport[1] = 0;
+            this.viewport[2] = mc.getWindow().getFramebufferWidth();
+            this.viewport[3] = mc.getWindow().getFramebufferHeight();
+        }
+        else
+        {
+            this.previousDraw = GL30.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            this.previousRead = GL30.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+            this.depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            this.depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, this.viewport);
+        }
 
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.fbo);
         RenderSystem.viewport(0, 0, w, h);
         RenderSystem.colorMask(true, true, true, true);
         RenderSystem.depthMask(true);
-        GL30.glClearBufferfv(GL11.GL_COLOR, 0, new float[] {0F, 0F, 0F, 0F});
-        GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[] {1F});
+        GL30.glClearBufferfv(GL11.GL_COLOR, 0, CLEAR_COLOR);
+        GL30.glClearBufferfv(GL11.GL_DEPTH, 0, CLEAR_DEPTH);
 
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LESS);
@@ -183,7 +210,7 @@ public class OutlineMask
         if (this.uUseScene != null) this.uUseScene.set(scene ? 1F : 0F);
         if (this.uSelectedIndex != null) this.uSelectedIndex.set(index);
 
-        context.batcher.flush();
+        context.batcher.flushBatch();
 
         Matrix4f matrix = context.batcher.getContext().getMatrices().peek().getPositionMatrix();
         BufferBuilder builder = Tessellator.getInstance().getBuffer();

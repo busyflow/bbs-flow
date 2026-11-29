@@ -23,6 +23,7 @@ public class UIKeyframeMotionShift
 {
     private final UIKeyframes view;
     private final DoubleClick<Keyframe<?>> doubleClick = new DoubleClick<>(true);
+    private final Area clipArea = new Area();
     private Hit dragging;
     private float original;
     private int pressX;
@@ -32,6 +33,21 @@ public class UIKeyframeMotionShift
     public UIKeyframeMotionShift(UIKeyframes view)
     {
         this.view = view;
+    }
+
+    private boolean hasAnySelection()
+    {
+        List<UIKeyframeSheet> sheets = this.view.getOperationSheets();
+
+        for (int i = 0, n = sheets.size(); i < n; i++)
+        {
+            if (sheets.get(i).selection.hasAny())
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public boolean isDragging()
@@ -62,7 +78,7 @@ public class UIKeyframeMotionShift
 
     private Hit hit(UIContext context)
     {
-        if (!BBSSettings.showMotionShiftHandles.get() || this.view.isInteracting()
+        if (!BBSSettings.showMotionShiftHandles.get() || this.view.isInteracting() || !this.hasAnySelection()
             || !this.view.graphArea.isInside(context) || context.mouseY < this.view.area.y + this.view.getTopMargin()
             || Window.isCtrlPressed() || Window.isAltPressed() || Window.isShiftPressed()) return null;
 
@@ -206,26 +222,70 @@ public class UIKeyframeMotionShift
     {
         if (!BBSSettings.showMotionShiftHandles.get()) return;
 
-        Hit hovered = this.isDragging() ? this.dragging : this.hit(context);
+        boolean dragging = this.isDragging();
+        if (!dragging && !this.hasAnySelection()) return;
+
+        Hit hovered = dragging ? this.dragging : this.hit(context);
         int top = this.view.area.y + this.view.getTopMargin();
-        context.batcher.clip(new Area(this.view.graphArea.x, top, this.view.graphArea.w, this.view.area.ey() - top), context);
+        boolean clipped = false;
+        boolean dope = this.view.getGraph() == this.view.getDopeSheet();
+
         for (UIKeyframeSheet sheet : this.view.getOperationSheets())
         {
-            if (this.view.getGraph() == this.view.getDopeSheet())
+            if (!sheet.selection.hasAny()) continue;
+
+            if (dope)
             {
                 int y = this.view.getDopeSheet().getDopeSheetY(sheet) + this.view.getDopeSheet().getTrackHeight(sheet) / 2;
                 if (y < top + 4 || y >= this.view.area.ey() - 4 || this.view.getDopeSheet().getSheet(y) != sheet) continue;
             }
-            for (int i = 0; i + 1 < sheet.channel.getKeyframes().size(); i++)
+
+            int total = sheet.channel.getKeyframes().size();
+
+            for (Integer idxObj : sheet.selection.getIndices())
             {
+                int i = idxObj;
+                if (i < 0 || i + 1 >= total) continue;
+
                 Keyframe<?> key = sheet.channel.get(i);
-                if (this.isDragging() && key == this.dragging.key) continue;
-                Hit hit = this.visibleHandle(sheet, key, sheet.channel.get(sheet.channel.nextEnabledIndex(i + 1)));
-                if (hit != null) this.renderHandle(context, hit, hovered != null && hovered.key == hit.key);
+                if (dragging && key == this.dragging.key) continue;
+
+                int nextIdx = sheet.channel.nextEnabledIndex(i + 1);
+                if (nextIdx < 0) continue;
+
+                Hit hit = this.visibleHandle(sheet, key, sheet.channel.get(nextIdx));
+
+                if (hit != null)
+                {
+                    if (!clipped)
+                    {
+                        this.clipArea.set(this.view.graphArea.x, top, this.view.graphArea.w, this.view.area.ey() - top);
+                        context.batcher.clip(this.clipArea, context);
+                        clipped = true;
+                    }
+
+                    this.renderHandle(context, hit, hovered != null && hovered.key == hit.key);
+                }
             }
         }
-        if (this.isDragging()) this.renderHandle(context, this.dragging, true);
-        context.batcher.unclip(context);
+
+        if (dragging)
+        {
+            if (!clipped)
+            {
+                this.clipArea.set(this.view.graphArea.x, top, this.view.graphArea.w, this.view.area.ey() - top);
+                context.batcher.clip(this.clipArea, context);
+                clipped = true;
+            }
+
+            this.renderHandle(context, this.dragging, true);
+        }
+
+        if (clipped)
+        {
+            context.batcher.unclip(context);
+        }
+
         this.renderStatus(context);
     }
 

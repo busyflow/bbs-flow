@@ -204,30 +204,33 @@ public abstract class UIKeyframeFactory <T> extends UIElement
         this.dirty = true;
     }
 
+    /** Refresh fields only when marked dirty (or following auto-keyframe on a moved playhead). */
+    public void ensureUpdated()
+    {
+        if (this.isUserEditing())
+        {
+            this.dirty = true;
+
+            return;
+        }
+
+        float tick = this.editor.getTick();
+        boolean following = this.editor.getAutoKeyframeTick() != null;
+        boolean moved = following && Float.compare(tick, this.displayTick) != 0;
+
+        if (this.dirty || moved || following != this.following)
+        {
+            this.dirty = false;
+            this.following = following;
+            this.displayTick = tick;
+            this.update();
+        }
+    }
+
     @Override
     public void render(UIContext context)
     {
-        float tick = this.editor.getTick();
-        if (this.isUserEditing())
-        {
-            /* Re-read once the edit ends, even if the playhead did not move. */
-            this.dirty = true;
-        }
-        else
-        {
-            /* The fields show the selected key, so only auto-keyframing, which shows the
-             * playhead's value, has to follow the playhead. Toggling it re-reads once. */
-            boolean following = this.editor.getAutoKeyframeTick() != null;
-            boolean moved = following && Float.compare(tick, this.displayTick) != 0;
-
-            if (this.dirty || moved || following != this.following)
-            {
-                this.dirty = false;
-                this.following = following;
-                this.displayTick = tick;
-                this.update();
-            }
-        }
+        this.ensureUpdated();
         super.render(context);
     }
 

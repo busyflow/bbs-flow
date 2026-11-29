@@ -667,6 +667,12 @@ public class UIAnimationStateEditor extends UIElement
     public void applyUndoData(MapType data)
     {
         super.applyUndoData(data);
+
+        if (!this.isVisible())
+        {
+            return;
+        }
+
         this.partSelection.read(data);
 
         Form form = this.editor.form;

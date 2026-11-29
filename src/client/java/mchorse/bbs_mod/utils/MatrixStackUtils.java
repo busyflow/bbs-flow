@@ -35,8 +35,17 @@ public class MatrixStackUtils
 
     public static void scaleStack(MatrixStack stack, float x, float y, float z)
     {
+        if (x == 1F && y == 1F && z == 1F)
+        {
+            return;
+        }
+
         stack.peek().getPositionMatrix().scale(x, y, z);
-        stack.peek().getNormalMatrix().scale(x < 0F ? -1F : 1F, y < 0F ? -1F : 1F, z < 0F ? -1F : 1F);
+
+        if (x < 0F || y < 0F || z < 0F)
+        {
+            stack.peek().getNormalMatrix().scale(x < 0F ? -1F : 1F, y < 0F ? -1F : 1F, z < 0F ? -1F : 1F);
+        }
     }
 
     /**
@@ -99,8 +108,23 @@ public class MatrixStackUtils
 
     public static void applyTransform(MatrixStack stack, Transform transform)
     {
-        stack.translate(transform.translate.x, transform.translate.y, transform.translate.z);
-        stack.multiply(transform.createRotation());
+        if (transform.translate.x != 0F || transform.translate.y != 0F || transform.translate.z != 0F)
+        {
+            stack.translate(transform.translate.x, transform.translate.y, transform.translate.z);
+        }
+
+        if (transform.rotationMode == Transform.RotationMode.QUATERNION)
+        {
+            if (transform.quat.x != 0F || transform.quat.y != 0F || transform.quat.z != 0F)
+            {
+                stack.multiply(transform.quat);
+            }
+        }
+        else if (transform.rotate.x != 0F || transform.rotate.y != 0F || transform.rotate.z != 0F)
+        {
+            stack.multiply(transform.createRotation());
+        }
+
         scaleStack(stack, transform.scale.x, transform.scale.y, transform.scale.z);
     }
 

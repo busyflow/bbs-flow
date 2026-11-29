@@ -726,16 +726,37 @@ public class ModelInstance implements IModelInstance
         return this.config.getPickingOverrides().getOrDefault(bone, bone);
     }
 
+    private CubicMatrixRenderer cachedMatrixRenderer;
+    private final MatrixStack captureStack = new MatrixStack();
+
     public void captureMatrices(MatrixCache bones)
+    {
+        this.captureMatrices(bones, true);
+    }
+
+    public void captureMatrices(MatrixCache bones, boolean includeEvaluatedRotation)
     {
         BBSProfiler.count(BBSProfiler.Section.CAPTURE_MATRICES);
 
         if (this.model instanceof Model model)
         {
-            MatrixStack stack = new MatrixStack();
-            CubicMatrixRenderer renderer = new CubicMatrixRenderer(model);
+            while (!this.captureStack.isEmpty())
+            {
+                this.captureStack.pop();
+            }
 
-            CubicRenderer.processRenderModel(renderer, null, stack, model);
+            this.captureStack.loadIdentity();
+
+            CubicMatrixRenderer renderer = this.cachedMatrixRenderer;
+            int groupCount = model.getAllGroupKeys().size();
+
+            if (renderer == null || renderer.matrices.size() != groupCount)
+            {
+                renderer = new CubicMatrixRenderer(model);
+                this.cachedMatrixRenderer = renderer;
+            }
+
+            CubicRenderer.processRenderModel(renderer, null, this.captureStack, model);
 
             for (ModelGroup group : model.getAllGroups())
             {
@@ -755,7 +776,8 @@ public class ModelInstance implements IModelInstance
                 );
                 origin.rotateY(MathUtils.PI);
 
-                bones.put(group.id, matrix, origin, evaluatedChannelRotation(group.current, group.orient, true), group.offBody);
+                Vector3f evalRot = includeEvaluatedRotation ? evaluatedChannelRotation(group.current, group.orient, true) : null;
+                bones.put(group.id, matrix, origin, evalRot, group.offBody);
             }
         }
         else if (this.model instanceof BOBJModel model)
@@ -770,7 +792,8 @@ public class ModelInstance implements IModelInstance
                 matrix.rotateY(MathUtils.PI).mul(orderedBone.mat);
                 origin.rotateY(MathUtils.PI).mul(orderedBone.originMat);
 
-                bones.put(orderedBone.name, matrix, origin, evaluatedChannelRotation(orderedBone.transform, orderedBone.orient, false));
+                Vector3f evalRot = includeEvaluatedRotation ? evaluatedChannelRotation(orderedBone.transform, orderedBone.orient, false) : null;
+                bones.put(orderedBone.name, matrix, origin, evalRot);
             }
         }
     }

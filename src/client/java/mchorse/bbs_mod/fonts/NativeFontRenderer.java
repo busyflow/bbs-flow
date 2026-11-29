@@ -511,9 +511,18 @@ public class NativeFontRenderer
 
         Face currentFace = defaultFace;
         ShaderProgram shader = BBSShaders.getNativeTextProgram();
-        float gamma = (isShadow || BBSSettings.lightSurfaces()) ? 1.0F : 0.84F;
+        /* Shadow glyphs signal gamma=1.0 via a +2.0 UV0.x tag in native_text.vsh so shadow
+         * and foreground passes share the exact same uniform state and GPU batch. */
+        float gamma = BBSSettings.lightSurfaces() ? 1.0F : 0.84F;
+        float uOffset = (isShadow && shader != null) ? 2.0F : 0.0F;
+        if (isShadow && shader == null)
+        {
+            gamma = 1.0F;
+        }
 
         int len = text.length();
+        int lastTexId = -1;
+        BufferBuilder builder = null;
 
         for (int i = 0; i < len; i++)
         {
@@ -577,17 +586,24 @@ public class NativeFontRenderer
             if (glyph.width > 0 && glyph.height > 0)
             {
                 int texId = currentFace.getTextureId();
-                BufferBuilder builder = sink.acquire(texId, shader, gamma);
+
+                if (texId != lastTexId || builder == null)
+                {
+                    builder = sink.acquire(texId, shader, gamma);
+                    lastTexId = texId;
+                }
 
                 float gx1 = (penPx + glyph.offsetX) * invScale;
                 float gy1 = (baselinePx + glyph.offsetY) * invScale;
                 float gx2 = (penPx + glyph.offsetX + glyph.width) * invScale;
                 float gy2 = (baselinePx + glyph.offsetY + glyph.height) * invScale;
+                float u1 = glyph.u1 + uOffset;
+                float u2 = glyph.u2 + uOffset;
 
-                builder.vertex(matrix, gx1, gy2, 0F).texture(glyph.u1, glyph.v2).color(currentColor).next();
-                builder.vertex(matrix, gx2, gy2, 0F).texture(glyph.u2, glyph.v2).color(currentColor).next();
-                builder.vertex(matrix, gx2, gy1, 0F).texture(glyph.u2, glyph.v1).color(currentColor).next();
-                builder.vertex(matrix, gx1, gy1, 0F).texture(glyph.u1, glyph.v1).color(currentColor).next();
+                builder.vertex(matrix, gx1, gy2, 0F).texture(u1, glyph.v2).color(currentColor).next();
+                builder.vertex(matrix, gx2, gy2, 0F).texture(u2, glyph.v2).color(currentColor).next();
+                builder.vertex(matrix, gx2, gy1, 0F).texture(u2, glyph.v1).color(currentColor).next();
+                builder.vertex(matrix, gx1, gy1, 0F).texture(u1, glyph.v1).color(currentColor).next();
             }
 
             penPx += glyph.advance;

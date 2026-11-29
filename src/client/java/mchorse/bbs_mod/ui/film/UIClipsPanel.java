@@ -453,6 +453,11 @@ public class UIClipsPanel extends UITimelinePanel implements IUIClipsDelegate, I
 
         if (clip == null)
         {
+            if (this.panel == null && this.clips.getSelection().isEmpty())
+            {
+                return;
+            }
+
             this.panel = null;
 
             this.clips.w(1F, 0);
@@ -755,7 +760,17 @@ public class UIClipsPanel extends UITimelinePanel implements IUIClipsDelegate, I
 
         /* Undo may have taken the picked clip away along with the list it was in */
         selection.removeIf((index) -> index < 0 || index >= count);
-        this.clips.setSelection(selection);
+
+        if (selection.isEmpty() && this.panel == null && this.clips.getSelection().isEmpty())
+        {
+            return;
+        }
+
+        if (!selection.equals(this.clips.getSelection()))
+        {
+            this.clips.setSelection(selection);
+        }
+
         this.pickClip(selection.isEmpty() ? null : this.clips.getClips().get(selection.get(selection.size() - 1)));
     }
 

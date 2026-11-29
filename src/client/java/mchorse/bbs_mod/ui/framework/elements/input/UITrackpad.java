@@ -367,6 +367,20 @@ public class UITrackpad extends UINumericInput<UITrackpad>
      * This method will not only render the text box, background and title label,
      * but also dragging the numerical value based on the mouse input.
      */
+    private double cachedFormattedVal = Double.NaN;
+    private String cachedFormattedStr;
+
+    private String getCachedFormattedValue()
+    {
+        if (this.cachedFormattedStr == null || Double.doubleToRawLongBits(this.value) != Double.doubleToRawLongBits(this.cachedFormattedVal))
+        {
+            this.cachedFormattedVal = this.value;
+            this.cachedFormattedStr = format(this.value);
+        }
+
+        return this.cachedFormattedStr;
+    }
+
     @Override
     public void render(UIContext context)
     {
@@ -404,7 +418,7 @@ public class UITrackpad extends UINumericInput<UITrackpad>
             }
 
             FontRenderer font = context.batcher.getFont();
-            String label = this.forcedLabel == null ? format(this.value) : this.forcedLabel.get();
+            String label = this.forcedLabel == null ? this.getCachedFormattedValue() : this.forcedLabel.get();
             int lx = this.area.mx(font.getWidth(label));
             int ly = this.area.my() - font.getHeight() / 2;
 

@@ -393,6 +393,11 @@ public class UIDashboard extends UIBaseMenu
             return;
         }
 
+        if (this.panels.panel != null && this.panels.panel.isOpaquePanel())
+        {
+            return;
+        }
+
         if (this.panels.panel != null && this.panels.panel.needsBackground())
         {
             this.background(context);

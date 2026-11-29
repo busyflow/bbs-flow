@@ -35,53 +35,89 @@ public class Batcher2D
 
     private static FontRenderer fontRenderer = new FontRenderer();
     private static FontRenderer nativeFontWrapper = new FontRenderer();
+    private static String cachedDefaultFontPath;
+    private static int cachedDefaultFontSize = -1;
+    private static float cachedDefaultFontScale = -1F;
+    private static boolean cachedDefaultCustomFont;
+    private static FontRenderer cachedDefaultFontResult;
+    private static mchorse.bbs_mod.fonts.NativeFontRenderer cachedDefaultNativeFont;
+
+    private final mchorse.bbs_mod.fonts.NativeFontRenderer.BatchSink nativeTextSink = this::beginNativeTextQuad;
+    private mchorse.bbs_mod.resources.Link cachedIconLink;
+    private Texture cachedIconTexture;
 
     private DrawContext context;
     private FontRenderer font;
 
     public static FontRenderer getDefaultTextRenderer()
     {
-        if (BBSSettings.uiFont != null)
+        String fontPath = BBSSettings.uiFont != null ? BBSSettings.uiFont.get() : null;
+        int size = BBSSettings.uiFontSize != null ? BBSSettings.uiFontSize.get() : 10;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        float physicalScale = mc != null && mc.getWindow() != null
+            ? (float) mc.getWindow().getScaleFactor()
+            : 1F;
+        boolean customFontEnabled = BBSSettings.uiCustomFont == null || BBSSettings.uiCustomFont.get();
+
+        if (cachedDefaultFontResult != null
+            && java.util.Objects.equals(cachedDefaultFontPath, fontPath)
+            && cachedDefaultFontSize == size
+            && Float.compare(cachedDefaultFontScale, physicalScale) == 0
+            && cachedDefaultCustomFont == customFontEnabled
+            && (cachedDefaultNativeFont == null || cachedDefaultNativeFont == mchorse.bbs_mod.fonts.NativeFontRenderer.get(fontPath, size, physicalScale)))
         {
-            String fontPath = BBSSettings.uiFont.get();
+            return cachedDefaultFontResult;
+        }
 
-            if (fontPath != null && !fontPath.isEmpty())
+        if (fontPath != null && !fontPath.isEmpty())
+        {
+            mchorse.bbs_mod.fonts.NativeFontRenderer nativeFont =
+                mchorse.bbs_mod.fonts.NativeFontRenderer.get(fontPath, size, physicalScale);
+
+            if (nativeFont != null)
             {
-                int size = BBSSettings.uiFontSize != null ? BBSSettings.uiFontSize.get() : 10;
-                MinecraftClient mc = MinecraftClient.getInstance();
-                float physicalScale = mc != null && mc.getWindow() != null
-                    ? (float) mc.getWindow().getScaleFactor()
-                    : 1F;
+                nativeFontWrapper.setNativeRenderer(nativeFont, mc.textRenderer);
+                cachedDefaultFontPath = fontPath;
+                cachedDefaultFontSize = size;
+                cachedDefaultFontScale = physicalScale;
+                cachedDefaultCustomFont = customFontEnabled;
+                cachedDefaultNativeFont = nativeFont;
+                cachedDefaultFontResult = nativeFontWrapper;
 
-                mchorse.bbs_mod.fonts.NativeFontRenderer nativeFont =
-                    mchorse.bbs_mod.fonts.NativeFontRenderer.get(fontPath, size, physicalScale);
+                return nativeFontWrapper;
+            }
 
-                if (nativeFont != null)
+            if (BBSModClient.getFonts() != null)
+            {
+                float uiScale = BBSSettings.userIntefaceScale != null ? BBSSettings.userIntefaceScale.get() : 1F;
+                float scale = Math.max(3F, (float) Math.ceil(Math.max(1F, uiScale) * 2F));
+                FontRenderer custom = BBSModClient.getFonts().get(mchorse.bbs_mod.resources.Link.create(fontPath), size, scale);
+
+                if (custom != null)
                 {
-                    nativeFontWrapper.setNativeRenderer(nativeFont, MinecraftClient.getInstance().textRenderer);
+                    cachedDefaultFontPath = fontPath;
+                    cachedDefaultFontSize = size;
+                    cachedDefaultFontScale = physicalScale;
+                    cachedDefaultCustomFont = customFontEnabled;
+                    cachedDefaultNativeFont = null;
+                    cachedDefaultFontResult = custom;
 
-                    return nativeFontWrapper;
-                }
-
-                if (BBSModClient.getFonts() != null)
-                {
-                    float uiScale = BBSSettings.userIntefaceScale != null ? BBSSettings.userIntefaceScale.get() : 1F;
-                    float scale = Math.max(3F, (float) Math.ceil(Math.max(1F, uiScale) * 2F));
-                    FontRenderer custom = BBSModClient.getFonts().get(mchorse.bbs_mod.resources.Link.create(fontPath), size, scale);
-
-                    if (custom != null)
-                    {
-                        return custom;
-                    }
+                    return custom;
                 }
             }
         }
 
-        TextRenderer renderer = BBSSettings.uiCustomFont == null || BBSSettings.uiCustomFont.get()
-            ? MinecraftClient.getInstance().textRenderer
+        TextRenderer renderer = customFontEnabled
+            ? mc.textRenderer
             : getVanillaTextRenderer();
 
         fontRenderer.setRenderer(renderer);
+        cachedDefaultFontPath = fontPath;
+        cachedDefaultFontSize = size;
+        cachedDefaultFontScale = physicalScale;
+        cachedDefaultCustomFont = customFontEnabled;
+        cachedDefaultNativeFont = null;
+        cachedDefaultFontResult = fontRenderer;
 
         return fontRenderer;
     }
@@ -157,6 +193,20 @@ public class Batcher2D
     private static float batchTextGamma = Float.NaN;
     private int batchDepth;
     private boolean hasPendingContextText;
+
+    /* Lightweight scissor stack: matches DrawContext's exact intersection & pixel math without
+     * forcing DrawContext.draw() or flushing our quad batch when nested clip() rects are unchanged. */
+    private static final int MAX_SCISSOR_DEPTH = 32;
+    private final int[] scissorX1 = new int[MAX_SCISSOR_DEPTH];
+    private final int[] scissorY1 = new int[MAX_SCISSOR_DEPTH];
+    private final int[] scissorX2 = new int[MAX_SCISSOR_DEPTH];
+    private final int[] scissorY2 = new int[MAX_SCISSOR_DEPTH];
+    private int scissorDepth;
+    private boolean glScissorEnabled;
+    private int glScissorX;
+    private int glScissorY;
+    private int glScissorW;
+    private int glScissorH;
 
     public Batcher2D(DrawContext context)
     {
@@ -253,6 +303,45 @@ public class Batcher2D
         BufferRenderer.drawWithGlobalProgram(batchBuilder.end());
     }
 
+    /**
+     * Join or open the active {@code TRIANGLES + POSITION_TEXTURE_COLOR} batch for callers/addons
+     * (e.g. RefreshedUI rounded masks) when {@link #isBatching()} is true. Returns {@code null}
+     * when batching is inactive or {@code program} is null.
+     */
+    public BufferBuilder beginTexturedBatch(int textureId, ShaderProgram program)
+    {
+        if (this.batchDepth <= 0 || program == null)
+        {
+            return null;
+        }
+
+        if (this.hasPendingContextText)
+        {
+            this.flushPendingContextText();
+        }
+
+        if (batchOwner != this || batchMode != BatchMode.TEXTURED || batchTextureId != textureId || batchShader != program)
+        {
+            if (batchOwner != null)
+            {
+                batchOwner.flushBatch();
+            }
+
+            if (batchBuilder == null)
+            {
+                batchBuilder = new BufferBuilder(262144);
+            }
+
+            batchBuilder.begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_TEXTURE_COLOR);
+            batchOwner = this;
+            batchMode = BatchMode.TEXTURED;
+            batchTextureId = textureId;
+            batchShader = program;
+        }
+
+        return batchBuilder;
+    }
+
     /** Ensure a NATIVE_TEXT batch is open for the given font atlas texture and gamma. */
     private BufferBuilder beginNativeTextQuad(int texId, ShaderProgram shader, float gamma)
     {
@@ -330,12 +419,35 @@ public class Batcher2D
     }
 
     /**
-     * Scissor (clip) the screen
+     * Scissor (clip) the screen. Avoids flushing the active quad batch or calling
+     * {@link DrawContext#draw()} when the effective framebuffer scissor rect did not change.
      */
     public void clip(int x, int y, int w, int h, int sw, int sh)
     {
-        this.flushBatch();
-        this.context.enableScissor(x, y, x + w, y + h);
+        int nx1 = x;
+        int ny1 = y;
+        int nx2 = x + w;
+        int ny2 = y + h;
+
+        if (this.scissorDepth > 0)
+        {
+            int p = this.scissorDepth - 1;
+            nx1 = Math.max(nx1, this.scissorX1[p]);
+            ny1 = Math.max(ny1, this.scissorY1[p]);
+            nx2 = Math.min(nx2, this.scissorX2[p]);
+            ny2 = Math.min(ny2, this.scissorY2[p]);
+        }
+
+        if (this.scissorDepth < MAX_SCISSOR_DEPTH)
+        {
+            this.scissorX1[this.scissorDepth] = nx1;
+            this.scissorY1[this.scissorDepth] = ny1;
+            this.scissorX2[this.scissorDepth] = nx2;
+            this.scissorY2[this.scissorDepth] = ny2;
+        }
+
+        this.scissorDepth += 1;
+        this.applyScissorRect(true, nx1, ny1, nx2, ny2);
     }
 
     public void unclip(UIContext context)
@@ -345,8 +457,59 @@ public class Batcher2D
 
     public void unclip(int sw, int sh)
     {
+        if (this.scissorDepth <= 0)
+        {
+            if (this.glScissorEnabled)
+            {
+                this.flushBatch();
+                RenderSystem.disableScissor();
+                this.glScissorEnabled = false;
+            }
+
+            return;
+        }
+
+        this.scissorDepth -= 1;
+
+        if (this.scissorDepth == 0)
+        {
+            if (this.glScissorEnabled)
+            {
+                this.flushBatch();
+                RenderSystem.disableScissor();
+                this.glScissorEnabled = false;
+            }
+        }
+        else
+        {
+            int p = Math.min(this.scissorDepth - 1, MAX_SCISSOR_DEPTH - 1);
+            this.applyScissorRect(true, this.scissorX1[p], this.scissorY1[p], this.scissorX2[p], this.scissorY2[p]);
+        }
+    }
+
+    private void applyScissorRect(boolean enable, int x1, int y1, int x2, int y2)
+    {
+        net.minecraft.client.util.Window window = MinecraftClient.getInstance().getWindow();
+        double scale = window.getScaleFactor();
+        int fbHeight = window.getFramebufferHeight();
+
+        int gx = (int) (x1 * scale);
+        int gy = (int) (fbHeight - y2 * scale);
+        int gw = Math.max(0, (int) ((x2 - x1) * scale));
+        int gh = Math.max(0, (int) ((y2 - y1) * scale));
+
+        if (this.glScissorEnabled == enable && this.glScissorX == gx && this.glScissorY == gy && this.glScissorW == gw && this.glScissorH == gh)
+        {
+            return;
+        }
+
         this.flushBatch();
-        this.context.disableScissor();
+        this.glScissorEnabled = enable;
+        this.glScissorX = gx;
+        this.glScissorY = gy;
+        this.glScissorW = gw;
+        this.glScissorH = gh;
+        RenderSystem.enableScissor(gx, gy, gw, gh);
     }
 
     /* Solid rectangles */
@@ -856,9 +1019,19 @@ public class Batcher2D
         x -= icon.w * ax;
         y -= icon.h * ay;
 
-        Texture texture = BBSModClient.getTextures().getTexture(icon.texture);
+        Texture texture;
 
-        ensureSmoothIconMipmaps(texture);
+        if (this.cachedIconLink == icon.texture && this.cachedIconTexture != null && this.cachedIconTexture.id > 0)
+        {
+            texture = this.cachedIconTexture;
+        }
+        else
+        {
+            texture = BBSModClient.getTextures().getTexture(icon.texture);
+            ensureSmoothIconMipmaps(texture);
+            this.cachedIconLink = icon.texture;
+            this.cachedIconTexture = texture;
+        }
 
         this.texturedBox(texture, color, x, y, icon.w, icon.h, icon.x, icon.y, icon.x + icon.w, icon.y + icon.h, icon.textureW, icon.textureH);
     }
@@ -1101,7 +1274,7 @@ public class Batcher2D
         {
             if (activeFont.hasNativeRenderer())
             {
-                activeFont.drawNativeBatched(this.context.getMatrices(), label, x, y, color, drawShadow, this::beginNativeTextQuad);
+                activeFont.drawNativeBatched(this.context.getMatrices(), label, x, y, color, drawShadow, this.nativeTextSink);
 
                 return;
             }

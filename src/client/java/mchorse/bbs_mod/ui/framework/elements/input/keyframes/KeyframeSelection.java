@@ -52,6 +52,11 @@ public class KeyframeSelection
 
     public boolean has(Keyframe keyframe)
     {
+        if (this.selected.isEmpty() || keyframe == null)
+        {
+            return false;
+        }
+
         return this.selected.contains(this.indexOfIdentity(keyframe));
     }
 
