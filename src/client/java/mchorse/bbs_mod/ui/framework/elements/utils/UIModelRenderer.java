@@ -314,7 +314,12 @@ public abstract class UIModelRenderer extends UIElement
      */
     private void renderModel(UIContext context)
     {
+        context.batcher.flushBatch();
+
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthMask(true);
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.enableCull();
 
         this.setupPosition();
         this.setupViewport(context);

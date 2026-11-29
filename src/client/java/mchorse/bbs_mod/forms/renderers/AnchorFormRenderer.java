@@ -46,6 +46,8 @@ public class AnchorFormRenderer extends FormRenderer<AnchorForm>
             MatrixStack stack = context.batcher.getContext().getMatrices();
             Matrix4f uiMatrix = ModelFormRenderer.getUIMatrix(context, x1, y1, x2, y2);
 
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
             stack.push();
 
