@@ -184,6 +184,18 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
     private final Map<UIKeyframeSheet.Section, Map<Float, SummaryMark>> reusableSummaryBySection = new LinkedHashMap<>();
     private final List<Map<Float, SummaryMark>> summaryMapPool = new ArrayList<>();
     private final List<SummaryMark> summaryMarkPool = new ArrayList<>();
+    private long summaryCacheKey = Long.MIN_VALUE;
+    private int summaryCacheAreaX = Integer.MIN_VALUE;
+    private int summaryCacheAreaW = Integer.MIN_VALUE;
+    private int summaryCacheAreaY = Integer.MIN_VALUE;
+    private int summaryCacheAreaH = Integer.MIN_VALUE;
+    private int summaryCacheDopeY = Integer.MIN_VALUE;
+    private int summaryCacheTrackH = Integer.MIN_VALUE;
+    private float summaryCacheMinTick = Float.NaN;
+    private float summaryCacheMaxTick = Float.NaN;
+    private boolean summaryCacheValid;
+
+    private static final org.joml.Quaternionf FOLD_ARROW_ROT_90 = RotationAxis.POSITIVE_Z.rotationDegrees(90F);
 
     private static final class ChannelRenderMeta
     {
@@ -1595,12 +1607,9 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
 
         Area area = this.keyframes.graphArea;
         int rulerBottom = this.keyframes.getRulerBottom();
-        context.batcher.flushBatch();
-        BufferBuilder builder = Tessellator.getInstance().getBuffer();
-        Matrix4f matrix = context.batcher.getContext().getMatrices().peek().getPositionMatrix();
 
         context.batcher.clipBox(area.x, rulerBottom, area.ex(), area.ey(), context);
-        this.renderSheets(context, builder, matrix, area);
+        this.renderSheets(context, null, null, area);
         this.renderOutOfRangeShading(context, area);
         context.batcher.unclip(context);
     }
@@ -1642,8 +1651,8 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
 
         context.batcher.clipBox(area.x, area.y, area.x + w, area.ey(), context);
 
-        /* Section headers split into 3 homogeneous passes (backgrounds -> arrows -> titles)
-         * so all headers batch into 3 draw calls instead of 3 per header. */
+        /* Global Pass 1: ALL section backgrounds and ALL sheet row backgrounds/tints/RowStyle/bone guides
+         * in ONE unified SOLID+mask batch (sections and sheets sit on disjoint horizontal rows). */
         for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
         {
             UIKeyframeSheet.Section section = entry.getKey();
@@ -1679,50 +1688,8 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             }
         }
 
-        for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
-        {
-            UIKeyframeSheet.Section section = entry.getKey();
-            int sy = dopeY + entry.getValue();
-
-            if (sy + trackH < area.y || sy > area.ey())
-            {
-                continue;
-            }
-
-            boolean expanded = this.folds.isExpanded(section.id());
-
-            this.renderFoldArrow(context, this.getArrowX(area.x, w, false) + LABEL_ARROW_SIZE / 2F, sy + trackH / 2, expanded);
-        }
-
-        if (w > LABEL_COMPACT_WIDTH)
-        {
-            FontRenderer font = context.batcher.getFont();
-            int iconX = area.x + w - LABEL_RIGHT_PAD - LABEL_ICON_SIZE;
-            int right = iconX - LABEL_TEXT_ICON_GAP;
-            int textOffsetY = (trackH - font.getHeight()) / 2;
-
-            for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
-            {
-                UIKeyframeSheet.Section section = entry.getKey();
-                int sy = dopeY + entry.getValue();
-
-                if (sy + trackH < area.y || sy > area.ey())
-                {
-                    continue;
-                }
-
-                boolean hover = areaHover && context.mouseY >= sy && context.mouseY < sy + trackH;
-                int textX = area.x + SECTION_TEXT_LEFT + this.getIndent(section.depth());
-                String title = font.limitToWidth(section.title().get(), Math.max(0, right - textX));
-
-                context.batcher.textShadow(title, textX, sy + textOffsetY,
-                    hover || section.owner() ? Colors.WHITE : Colors.setA(Colors.WHITE, 0.75F));
-            }
-        }
-
         long now = System.currentTimeMillis();
 
-        /* Pass 1 for sheet rows: all backgrounds, color tints, RowStyle stripes, reveal flash, and bone guides in ONE SOLID batch. */
         for (UIKeyframeSheet sheet : this.sheets)
         {
             if (!this.isVisible(sheet))
@@ -1769,7 +1736,22 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             }
         }
 
-        /* Pass 2 for sheet rows: all fold arrows and track icons in ONE TEXTURED batch. */
+        /* Global Pass 2: ALL section fold arrows and ALL sheet fold arrows / mute / track icons in ONE Icons.ATLAS batch. */
+        for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
+        {
+            UIKeyframeSheet.Section section = entry.getKey();
+            int sy = dopeY + entry.getValue();
+
+            if (sy + trackH < area.y || sy > area.ey())
+            {
+                continue;
+            }
+
+            boolean expanded = this.folds.isExpanded(section.id());
+
+            this.renderFoldArrow(context, this.getArrowX(area.x, w, false) + LABEL_ARROW_SIZE / 2F, sy + trackH / 2, expanded);
+        }
+
         for (UIKeyframeSheet sheet : this.sheets)
         {
             if (!this.isVisible(sheet))
@@ -1822,9 +1804,32 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             }
         }
 
-        /* Pass 3 for sheet rows: all text labels (via renderSheetLabel so addon mixins such as RefreshedUI keep hooking textShadow). */
+        /* Global Pass 3: ALL section titles and ALL sheet labels in ONE text batch. */
         if (w > LABEL_COMPACT_WIDTH)
         {
+            FontRenderer font = context.batcher.getFont();
+            int iconX = area.x + w - LABEL_RIGHT_PAD - LABEL_ICON_SIZE;
+            int right = iconX - LABEL_TEXT_ICON_GAP;
+            int textOffsetY = (trackH - font.getHeight()) / 2;
+
+            for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
+            {
+                UIKeyframeSheet.Section section = entry.getKey();
+                int sy = dopeY + entry.getValue();
+
+                if (sy + trackH < area.y || sy > area.ey())
+                {
+                    continue;
+                }
+
+                boolean hover = areaHover && context.mouseY >= sy && context.mouseY < sy + trackH;
+                int textX = area.x + SECTION_TEXT_LEFT + this.getIndent(section.depth());
+                String title = font.limitToWidth(section.title().get(), Math.max(0, right - textX));
+
+                context.batcher.textShadow(title, textX, sy + textOffsetY,
+                    hover || section.owner() ? Colors.WHITE : Colors.setA(Colors.WHITE, 0.75F));
+            }
+
             for (UIKeyframeSheet sheet : this.sheets)
             {
                 if (!this.isVisible(sheet))
@@ -1942,10 +1947,8 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             }
         }
 
-        /* Pass 2: all visible sheets' hold bars, motion-shift bars, and duration markers in ONE draw call. */
-        context.batcher.flushBatch();
-        builder.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-
+        /* Pass 2: all visible sheets' hold bars, motion-shift bars, and duration markers merged into
+         * the active Batcher2D batch alongside row backgrounds and out-of-range shading (1 draw call total!). */
         int trackWidth = BBSSettings.editorTrackWidth.get();
         int cullMinX = area.x - CULL_MARGIN;
         int cullMaxX = area.ex() + CULL_MARGIN;
@@ -1965,15 +1968,11 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
                 continue;
             }
 
-            this.renderSheetBars(context, builder, matrix, area, sheet, y, height, trackWidth, cullMinX, cullMaxX);
+            this.renderSheetBars(context, area, sheet, y, height, trackWidth, cullMinX, cullMaxX);
         }
-
-        RenderSystem.enableBlend();
-        RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-        BufferRenderer.drawWithGlobalProgram(builder.end());
     }
 
-    private void renderSheetBars(UIContext context, BufferBuilder builder, Matrix4f matrix, Area area, UIKeyframeSheet sheet, int y, int height, int trackWidth, int cullMinX, int cullMaxX)
+    private void renderSheetBars(UIContext context, Area area, UIKeyframeSheet sheet, int y, int height, int trackWidth, int cullMinX, int cullMaxX)
     {
         List keyframes = sheet.channel.getKeyframes();
         int count = keyframes.size();
@@ -2013,20 +2012,20 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             {
                 int w = trackWidth + 2;
 
-                context.batcher.fillRect(builder, matrix, xx, my - w / 2, xxx - xx, w, c, c, c, c);
+                context.batcher.box(xx, my - w / 2, xxx, my - w / 2 + w, c);
             }
 
             if (Math.abs(xxx - xx) < 5)
             {
                 c = Colors.setA(sheet.color, 0.5F);
 
-                context.batcher.fillRect(builder, matrix, xx - 2, my + trackWidth / 2 + 4, xxx - xx + 4, 2, c, c, c, c);
+                context.batcher.box(xx - 2, my + trackWidth / 2 + 4, xxx + 2, my + trackWidth / 2 + 6, c);
             }
         }
 
         if (meta.hasMotionShift)
         {
-            this.renderMotionShiftBars(context, builder, matrix, area, sheet, my, trackWidth + 2, meta);
+            this.renderMotionShiftBars(context, area, sheet, my, trackWidth + 2, meta);
         }
 
         /* Render custom duration markers. The keyframe shapes themselves belong to the topmost
@@ -2061,9 +2060,9 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
                 int y1 = my - 8 + (forcedIndex % 2 == 1 ? -4 : 0);
                 int color = sheet.selection.has(j) ? Colors.WHITE : Colors.setA(Colors.mulRGB(sheet.color, 0.9F), 0.75F);
 
-                context.batcher.fillRect(builder, matrix, x1, y1 - 2, 1, 5, color, color, color, color);
-                context.batcher.fillRect(builder, matrix, x2, y1 - 2, 1, 5, color, color, color, color);
-                context.batcher.fillRect(builder, matrix, x1 + 1, y1, x2 - x1, 1, color, color, color, color);
+                context.batcher.box(x1, y1 - 2, x1 + 1, y1 + 3, color);
+                context.batcher.box(x2, y1 - 2, x2 + 1, y1 + 3, color);
+                context.batcher.box(x1 + 1, y1, x2 + 1, y1 + 1, color);
             }
 
             forcedIndex += 1;
@@ -2071,7 +2070,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
     }
 
     /** Uniform strip from the midpoint handle to the slow-side key; opacity follows shift intensity. */
-    private void renderMotionShiftBars(UIContext context, BufferBuilder builder, Matrix4f matrix, Area area, UIKeyframeSheet sheet, int y, int width, ChannelRenderMeta meta)
+    private void renderMotionShiftBars(UIContext context, Area area, UIKeyframeSheet sheet, int y, int width, ChannelRenderMeta meta)
     {
         List keyframes = sheet.channel.getKeyframes();
         int count = keyframes.size();
@@ -2147,7 +2146,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
                 }
 
                 int color = Colors.setA(sheet.color, alpha);
-                context.batcher.fillRect(builder, matrix, left, y - width / 2, right - left, width, color, color, color, color);
+                context.batcher.box(left, y - width / 2, right, y - width / 2 + width, color);
             }
 
             return;
@@ -2181,7 +2180,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             float alpha = TRACK_BAR_ALPHA * Math.min(1F, Math.abs(shift) / 0.49F);
             if (alpha < 1F / 255F) continue;
             int color = Colors.setA(sheet.color, alpha);
-            context.batcher.fillRect(builder, matrix, left, y - width / 2, right - left, width, color, color, color, color);
+            context.batcher.box(left, y - width / 2, right, y - width / 2 + width, color);
         }
     }
 
@@ -2308,120 +2307,171 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
         float minTick = (float) this.keyframes.fromGraphX(minX);
         float maxTick = (float) this.keyframes.fromGraphX(maxX);
         int dopeY = this.getDopeSheetY();
-        int halfTrack = (int) this.trackHeight / 2;
+        int trackH = (int) this.trackHeight;
+        int halfTrack = trackH / 2;
 
-        /* Collect visible sections once, then populate all of them in a single pass over this.sheets
-         * (O(sheets) instead of O(sections * sheets)), reusing maps and marks across frames. */
-        Map<UIKeyframeSheet.Section, Map<Float, SummaryMark>> bySection = this.reusableSummaryBySection;
-        bySection.clear();
-        int pooledMapIndex = 0;
-        int pooledMarkIndex = 0;
+        /* Compute a lightweight dirty fingerprint over sheets/channels/selection/hidePosition so steady
+         * frames reuse the already-built summary marks without scanning keyframes or boxing Float keys. */
+        long stateHash = 1469598103934665603L;
+        stateHash = (stateHash ^ this.sectionYCache.size()) * 1099511628211L;
+        stateHash = (stateHash ^ this.sheets.size()) * 1099511628211L;
+        stateHash = (stateHash ^ (BBSSettings.hidePositionKeyframes.get() ? 1L : 0L)) * 1099511628211L;
 
         for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
         {
-            int y = dopeY + entry.getValue() + halfTrack;
-
-            if (y + 4 < area.y || y - 4 > area.ey())
-            {
-                continue;
-            }
-
-            Map<Float, SummaryMark> map;
-
-            if (pooledMapIndex < this.summaryMapPool.size())
-            {
-                map = this.summaryMapPool.get(pooledMapIndex);
-                map.clear();
-            }
-            else
-            {
-                map = new LinkedHashMap<>();
-                this.summaryMapPool.add(map);
-            }
-
-            pooledMapIndex += 1;
-            bySection.put(entry.getKey(), map);
-        }
-
-        if (bySection.isEmpty())
-        {
-            return;
+            stateHash = (stateHash ^ System.identityHashCode(entry.getKey())) * 1099511628211L;
+            stateHash = (stateHash ^ entry.getValue()) * 1099511628211L;
         }
 
         for (int s = 0, sheetCount = this.sheets.size(); s < sheetCount; s++)
         {
             UIKeyframeSheet sheet = this.sheets.get(s);
+            stateHash = (stateHash ^ System.identityHashCode(sheet)) * 1099511628211L;
+            stateHash = (stateHash ^ sheet.channel.getVersion()) * 1099511628211L;
+            stateHash = (stateHash ^ sheet.channel.getKeyframes().size()) * 1099511628211L;
+            stateHash = (stateHash ^ sheet.selection.getSelectionHash()) * 1099511628211L;
+        }
 
-            if (sheet.section == null || isPositionTrackHidden(sheet))
+        Map<UIKeyframeSheet.Section, Map<Float, SummaryMark>> bySection = this.reusableSummaryBySection;
+        boolean cacheHit = this.summaryCacheValid
+            && stateHash == this.summaryCacheKey
+            && area.x == this.summaryCacheAreaX
+            && area.w == this.summaryCacheAreaW
+            && area.y == this.summaryCacheAreaY
+            && area.h == this.summaryCacheAreaH
+            && dopeY == this.summaryCacheDopeY
+            && trackH == this.summaryCacheTrackH
+            && Float.compare(minTick, this.summaryCacheMinTick) == 0
+            && Float.compare(maxTick, this.summaryCacheMaxTick) == 0;
+
+        if (!cacheHit)
+        {
+            /* Collect visible sections once, then populate all of them in a single pass over this.sheets
+             * (O(sheets) instead of O(sections * sheets)), reusing maps and marks across frames. */
+            bySection.clear();
+            int pooledMapIndex = 0;
+            int pooledMarkIndex = 0;
+
+            for (Map.Entry<UIKeyframeSheet.Section, Integer> entry : this.sectionYCache.entrySet())
             {
-                continue;
-            }
+                int y = dopeY + entry.getValue() + halfTrack;
 
-            List keyframes = sheet.channel.getKeyframes();
-            int kSize = keyframes.size();
-
-            if (kSize == 0)
-            {
-                continue;
-            }
-
-            /* Check if any ancestor section of this sheet is visible before scanning its keyframes. */
-            boolean anyVisible = false;
-            for (UIKeyframeSheet.Section sec = sheet.section; sec != null; sec = sec.parent())
-            {
-                if (bySection.containsKey(sec))
+                if (y + 4 < area.y || y - 4 > area.ey())
                 {
-                    anyVisible = true;
-                    break;
+                    continue;
                 }
-            }
 
-            if (!anyVisible)
-            {
-                continue;
-            }
+                Map<Float, SummaryMark> map;
 
-            int startIdx = lowerBoundTick(keyframes, minTick);
-
-            for (int i = startIdx; i < kSize; i++)
-            {
-                Keyframe frame = (Keyframe) keyframes.get(i);
-                float tick = frame.getTick();
-
-                if (tick > maxTick) break;
-
-                int x = this.keyframes.toGraphX(tick);
-                boolean selected = sheet.selection.has(i);
-
-                for (UIKeyframeSheet.Section sec = sheet.section; sec != null; sec = sec.parent())
+                if (pooledMapIndex < this.summaryMapPool.size())
                 {
-                    Map<Float, SummaryMark> marks = bySection.get(sec);
+                    map = this.summaryMapPool.get(pooledMapIndex);
+                    map.clear();
+                }
+                else
+                {
+                    map = new LinkedHashMap<>();
+                    this.summaryMapPool.add(map);
+                }
 
-                    if (marks != null)
+                pooledMapIndex += 1;
+                bySection.put(entry.getKey(), map);
+            }
+
+            if (!bySection.isEmpty())
+            {
+                for (int s = 0, sheetCount = this.sheets.size(); s < sheetCount; s++)
+                {
+                    UIKeyframeSheet sheet = this.sheets.get(s);
+
+                    if (sheet.section == null || isPositionTrackHidden(sheet))
                     {
-                        SummaryMark mark = marks.get(tick);
+                        continue;
+                    }
 
-                        if (mark == null)
+                    List keyframes = sheet.channel.getKeyframes();
+                    int kSize = keyframes.size();
+
+                    if (kSize == 0)
+                    {
+                        continue;
+                    }
+
+                    /* Check if any ancestor section of this sheet is visible before scanning its keyframes. */
+                    boolean anyVisible = false;
+                    for (UIKeyframeSheet.Section sec = sheet.section; sec != null; sec = sec.parent())
+                    {
+                        if (bySection.containsKey(sec))
                         {
-                            if (pooledMarkIndex < this.summaryMarkPool.size())
-                            {
-                                mark = this.summaryMarkPool.get(pooledMarkIndex);
-                                mark.reset(x);
-                            }
-                            else
-                            {
-                                mark = new SummaryMark(x);
-                                this.summaryMarkPool.add(mark);
-                            }
-
-                            pooledMarkIndex += 1;
-                            marks.put(tick, mark);
+                            anyVisible = true;
+                            break;
                         }
+                    }
 
-                        mark.selected |= selected;
+                    if (!anyVisible)
+                    {
+                        continue;
+                    }
+
+                    int startIdx = lowerBoundTick(keyframes, minTick);
+
+                    for (int i = startIdx; i < kSize; i++)
+                    {
+                        Keyframe frame = (Keyframe) keyframes.get(i);
+                        float tick = frame.getTick();
+
+                        if (tick > maxTick) break;
+
+                        int x = this.keyframes.toGraphX(tick);
+                        boolean selected = sheet.selection.has(i);
+
+                        for (UIKeyframeSheet.Section sec = sheet.section; sec != null; sec = sec.parent())
+                        {
+                            Map<Float, SummaryMark> marks = bySection.get(sec);
+
+                            if (marks != null)
+                            {
+                                SummaryMark mark = marks.get(tick);
+
+                                if (mark == null)
+                                {
+                                    if (pooledMarkIndex < this.summaryMarkPool.size())
+                                    {
+                                        mark = this.summaryMarkPool.get(pooledMarkIndex);
+                                        mark.reset(x);
+                                    }
+                                    else
+                                    {
+                                        mark = new SummaryMark(x);
+                                        this.summaryMarkPool.add(mark);
+                                    }
+
+                                    pooledMarkIndex += 1;
+                                    marks.put(tick, mark);
+                                }
+
+                                mark.selected |= selected;
+                            }
+                        }
                     }
                 }
             }
+
+            this.summaryCacheKey = stateHash;
+            this.summaryCacheAreaX = area.x;
+            this.summaryCacheAreaW = area.w;
+            this.summaryCacheAreaY = area.y;
+            this.summaryCacheAreaH = area.h;
+            this.summaryCacheDopeY = dopeY;
+            this.summaryCacheTrackH = trackH;
+            this.summaryCacheMinTick = minTick;
+            this.summaryCacheMaxTick = maxTick;
+            this.summaryCacheValid = true;
+        }
+
+        if (bySection.isEmpty())
+        {
+            return;
         }
 
         IKeyframeShapeRenderer shape = KeyframeShapeRenderers.SHAPES.get(KeyframeShape.SQUARE);
@@ -2537,11 +2587,18 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
     /** {@link Icons#ARROW_SMALL}, turned down when the row is unfolded — the same arrow the collapsible sections use. */
     private void renderFoldArrow(UIContext context, float cx, float cy, boolean unfolded)
     {
+        if (!unfolded)
+        {
+            context.batcher.icon(Icons.ARROW_SMALL, Colors.WHITE, cx, cy, 0.5F, 0.5F);
+
+            return;
+        }
+
         MatrixStack matrices = context.batcher.getContext().getMatrices();
 
         matrices.push();
         matrices.translate(cx, cy, 0F);
-        matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(unfolded ? 90F : 0F), 0F, 0F, 0F);
+        matrices.multiply(FOLD_ARROW_ROT_90, 0F, 0F, 0F);
         context.batcher.icon(Icons.ARROW_SMALL, Colors.WHITE, 0, 0, 0.5F, 0.5F);
         matrices.pop();
     }

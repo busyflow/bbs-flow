@@ -30,6 +30,11 @@ public class KeyframeSelection
         return !this.selected.isEmpty();
     }
 
+    public int getSelectionHash()
+    {
+        return this.selected.isEmpty() ? 0 : this.selected.hashCode();
+    }
+
     public boolean has(int index)
     {
         return this.selected.contains(index);

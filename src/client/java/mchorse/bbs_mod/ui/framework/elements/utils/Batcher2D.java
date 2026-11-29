@@ -191,8 +191,21 @@ public class Batcher2D
     private static int batchTextureId = -1;
     private static ShaderProgram batchShader;
     private static float batchTextGamma = Float.NaN;
+    private static boolean batchSolidCornerUv;
+    private static volatile Texture unifiedSolidTexture;
     private int batchDepth;
     private boolean hasPendingContextText;
+
+    /**
+     * Register a mask texture (such as RefreshedUI's rounded-rect alpha mask) whose UV (1, 1)
+     * texel is guaranteed opaque white (255, 255, 255, 255) with CLAMP_TO_EDGE wrapping.
+     * When valid, batched solid/gradient quads emit into the same TEXTURED TRIANGLES batch
+     * instead of flushing between SOLID and rounded primitives.
+     */
+    public static void setUnifiedSolidTexture(Texture texture)
+    {
+        unifiedSolidTexture = texture;
+    }
 
     /* Lightweight scissor stack: matches DrawContext's exact intersection & pixel math without
      * forcing DrawContext.draw() or flushing our quad batch when nested clip() rects are unchanged. */
@@ -271,6 +284,7 @@ public class Batcher2D
         batchTextureId = -1;
         batchShader = null;
         batchTextGamma = Float.NaN;
+        batchSolidCornerUv = false;
 
         RenderSystem.enableBlend();
 
@@ -310,6 +324,16 @@ public class Batcher2D
      */
     public BufferBuilder beginTexturedBatch(int textureId, ShaderProgram program)
     {
+        return this.beginTexturedBatch(textureId, program, false);
+    }
+
+    /**
+     * Same as {@link #beginTexturedBatch(int, ShaderProgram)}, with {@code solidWhiteCornerUv}
+     * indicating that texel UV {@code (1, 1)} is opaque white so subsequent {@link #box} and
+     * gradient calls can append into this batch without flushing.
+     */
+    public BufferBuilder beginTexturedBatch(int textureId, ShaderProgram program, boolean solidWhiteCornerUv)
+    {
         if (this.batchDepth <= 0 || program == null)
         {
             return null;
@@ -337,6 +361,11 @@ public class Batcher2D
             batchMode = BatchMode.TEXTURED;
             batchTextureId = textureId;
             batchShader = program;
+            batchSolidCornerUv = solidWhiteCornerUv;
+        }
+        else if (solidWhiteCornerUv)
+        {
+            batchSolidCornerUv = true;
         }
 
         return batchBuilder;
@@ -547,6 +576,35 @@ public class Batcher2D
                 this.flushPendingContextText();
             }
 
+            /* Unified solid+mask batching: if a solid-capable mask texture (UV 1,1 = opaque white)
+             * is active or registered, emit solid/gradient quads into the same TRIANGLES batch so
+             * solid boxes and rounded primitives never flush each other. */
+            if (batchOwner == this && batchMode == BatchMode.TEXTURED && batchSolidCornerUv)
+            {
+                this.fillSolidCornerUvRect(batchBuilder, matrix4f, x, y, w, h, color1, color2, color3, color4);
+
+                return;
+            }
+
+            Texture unified = unifiedSolidTexture;
+
+            if (unified != null && unified.isValid())
+            {
+                ShaderProgram program = GameRenderer.getPositionTexColorProgram();
+
+                if (program != null)
+                {
+                    BufferBuilder b = this.beginTexturedBatch(unified.id, program, true);
+
+                    if (b != null)
+                    {
+                        this.fillSolidCornerUvRect(b, matrix4f, x, y, w, h, color1, color2, color3, color4);
+
+                        return;
+                    }
+                }
+            }
+
             if (batchOwner != this || batchMode != BatchMode.SOLID)
             {
                 if (batchOwner != null)
@@ -621,6 +679,20 @@ public class Batcher2D
         builder.vertex(matrix4f, x, y + h, 0).color(color3).next();
         builder.vertex(matrix4f, x + w, y + h, 0).color(color4).next();
         builder.vertex(matrix4f, x + w, y, 0).color(color2).next();
+    }
+
+    private void fillSolidCornerUvRect(BufferBuilder builder, Matrix4f matrix4f, float x, float y, float w, float h, int color1, int color2, int color3, int color4)
+    {
+        /* Emit 2 CCW triangles (matching fillRect vertex colors) sampling UV (1, 1) opaque white texel. */
+        float x2 = x + w;
+        float y2 = y + h;
+
+        builder.vertex(matrix4f, x, y, 0F).texture(1F, 1F).color(color1).next();
+        builder.vertex(matrix4f, x, y2, 0F).texture(1F, 1F).color(color3).next();
+        builder.vertex(matrix4f, x2, y2, 0F).texture(1F, 1F).color(color4).next();
+        builder.vertex(matrix4f, x, y, 0F).texture(1F, 1F).color(color1).next();
+        builder.vertex(matrix4f, x2, y2, 0F).texture(1F, 1F).color(color4).next();
+        builder.vertex(matrix4f, x2, y, 0F).texture(1F, 1F).color(color2).next();
     }
 
     public void surfaceBox(int x1, int y1, int x2, int y2, int fill, boolean shadow, boolean border)
@@ -1150,6 +1222,7 @@ public class Batcher2D
                     batchMode = BatchMode.TEXTURED;
                     batchTextureId = texture;
                     batchShader = program;
+                    batchSolidCornerUv = false;
                 }
 
                 this.fillTexturedBox(batchBuilder, matrix, color, x, y, w, h, u1, v1, u2, v2, textureW, textureH);

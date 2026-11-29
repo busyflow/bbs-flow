@@ -74,10 +74,11 @@ public class FilmStencilPicker
     private int lastPickReplayCount;
     private int lastPickPoseVersion;
     private boolean sceneValid;
-    private int framesSincePick;
+    private long lastPickTimeMs;
+    private final Matrix3f stencilInverseView = new Matrix3f();
 
-    /** Repick at least this often (in frames) even when no tracked input changed. */
-    private static final int PICK_HEARTBEAT = 120;
+    /** Repick at least this often (ms) even when no tracked input changed (time-based so high FPS doesn't re-render more often). */
+    private static final long PICK_HEARTBEAT_MS = 2000L;
 
     /** One-shot target selection, scoped to the visible control that armed it. */
     private UIElement pickOwner;
@@ -351,7 +352,7 @@ public class FilmStencilPicker
         RenderSystem.depthFunc(GL11.GL_LESS);
         MatrixStackUtils.cacheMatrices();
         RenderSystem.setProjectionMatrix(this.controller.panel.lastProjection, VertexSorter.BY_Z);
-        RenderSystem.setInverseViewRotationMatrix(new Matrix3f(this.controller.panel.lastView).invert());
+        RenderSystem.setInverseViewRotationMatrix(this.stencilInverseView.set(this.controller.panel.lastView).invert());
 
         MatrixStack worldStack = renderContext.matrixStack();
         worldStack.push();
@@ -484,7 +485,7 @@ public class FilmStencilPicker
      */
     private boolean needsSceneRedraw(boolean altPressed, IEntity entity)
     {
-        this.framesSincePick += 1;
+        long now = System.currentTimeMillis();
 
         int cursor = this.controller.panel.getCursor();
         int replayIndex = this.controller.getCurrentReplayIndex();
@@ -495,7 +496,7 @@ public class FilmStencilPicker
 
         boolean unchanged = this.sceneValid
             && !this.controller.isPlaying()
-            && this.framesSincePick < PICK_HEARTBEAT
+            && (now - this.lastPickTimeMs) < PICK_HEARTBEAT_MS
             && altPressed == this.lastPickAlt
             && pickingTarget == this.lastPickTargetMode
             && cursor == this.lastPickCursor
@@ -512,7 +513,7 @@ public class FilmStencilPicker
             return false;
         }
 
-        this.framesSincePick = 0;
+        this.lastPickTimeMs = now;
         this.lastPickAlt = altPressed;
         this.lastPickTargetMode = pickingTarget;
         this.lastPickCursor = cursor;
