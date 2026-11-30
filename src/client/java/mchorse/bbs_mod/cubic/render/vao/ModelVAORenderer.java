@@ -8,6 +8,7 @@ import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.util.math.MatrixStack;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
@@ -190,14 +191,19 @@ public class ModelVAORenderer
         if (worldBoundShader == shader && reuseGlobals)
         {
             /* Keep the model shader bound across consecutive actors in the world batch:
-             * only reconcile texture units 0/1/2 (GlStateManager skips redundant GL binds). */
+             * reconcile texture units 0/1/2 and force GL_TEXTURE_2D bind in case raw
+             * GL11.glBindTexture calls (e.g. Texture.bind/unbind or other mods) desynced
+             * GlStateManager's cached bound texture id. */
             passShaderBound = true;
             RenderSystem.activeTexture(GL13.GL_TEXTURE2);
             RenderSystem.bindTexture(tex2);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex2);
             RenderSystem.activeTexture(GL13.GL_TEXTURE1);
             RenderSystem.bindTexture(passTex1);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, passTex1);
             RenderSystem.activeTexture(GL13.GL_TEXTURE0);
             RenderSystem.bindTexture(passTex0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, passTex0);
             glTex0 = passTex0;
             glTex1 = passTex1;
         }
