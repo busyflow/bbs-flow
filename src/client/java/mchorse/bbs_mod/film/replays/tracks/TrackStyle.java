@@ -370,7 +370,7 @@ public class TrackStyle
     {
         String topLevel = StringUtils.fileName(key);
 
-        if (topLevel.startsWith("pose_overlay")) return ICONS.get("pose");
+        if (topLevel.equals("pose") || topLevel.equals("item_pose") || topLevel.startsWith("pose_overlay")) return null;
         if (topLevel.startsWith("transform_overlay")) return ICONS.get("transform");
         if (topLevel.startsWith("shape_keys_overlay")) return ICONS.get("shape_keys");
 

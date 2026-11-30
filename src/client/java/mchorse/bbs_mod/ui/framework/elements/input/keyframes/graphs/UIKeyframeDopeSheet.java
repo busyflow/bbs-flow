@@ -1770,7 +1770,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             int my = y + height / 2;
             int lx = area.x;
             Icon icon = sheet.getIcon();
-            boolean hasIcon = icon != null && height >= 12D;
+            boolean hasIcon = icon != null && icon != Icons.NONE && height >= 12D;
             boolean foldable = this.hasChildren(sheet);
             int iconX = lx + w - LABEL_RIGHT_PAD - LABEL_ICON_SIZE;
 
@@ -1858,7 +1858,7 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
         int my = y + height / 2;
         int lx = area.x;
         Icon icon = sheet.getIcon();
-        boolean hasIcon = icon != null && height >= 12D;
+        boolean hasIcon = icon != null && icon != Icons.NONE && height >= 12D;
         boolean foldable = this.hasChildren(sheet);
         int iconX = lx + w - LABEL_RIGHT_PAD - LABEL_ICON_SIZE;
         int textX = lx + (sheet.section == null ? LABEL_TEXT_LEFT : SECTION_TEXT_LEFT) + this.getSheetIndent(sheet);
@@ -2624,7 +2624,8 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
             return false;
         }
 
-        boolean hasIcon = sheet.getIcon() != null;
+        Icon icon = sheet.getIcon();
+        boolean hasIcon = icon != null && icon != Icons.NONE;
         int eyeX = this.getMuteIconX(this.keyframes.area.x, labelWidth, hasIcon);
 
         return context.mouseX >= eyeX && context.mouseX < eyeX + LABEL_ICON_SIZE
@@ -2634,7 +2635,8 @@ public class UIKeyframeDopeSheet implements IUIKeyframeGraph
     private boolean isFoldToggleHit(UIContext context, UIKeyframeSheet sheet, int y, int labelWidth)
     {
         int height = this.getTrackHeight(sheet);
-        boolean hasIcon = sheet.getIcon() != null && height >= 12D;
+        Icon icon = sheet.getIcon();
+        boolean hasIcon = icon != null && icon != Icons.NONE && height >= 12D;
         int x = this.getArrowX(this.keyframes.area.x, labelWidth, hasIcon);
         int right = this.keyframes.area.x + labelWidth - LABEL_RIGHT_PAD;
 
