@@ -350,6 +350,7 @@ public class ModelVAORenderer
                         glTex1 = tex1;
                         RenderSystem.activeTexture(GL13.GL_TEXTURE1);
                         RenderSystem.bindTexture(tex1);
+                        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex1);
                         RenderSystem.activeTexture(GL13.GL_TEXTURE0);
                     }
 
@@ -363,6 +364,7 @@ public class ModelVAORenderer
 
                         glTex0 = tex0;
                         RenderSystem.bindTexture(tex0);
+                        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex0);
                     }
 
                     uploadPerDrawUniforms(shader, modelView, normalMat);
